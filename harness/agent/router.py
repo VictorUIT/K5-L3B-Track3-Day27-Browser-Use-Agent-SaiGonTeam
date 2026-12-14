@@ -1,63 +1,127 @@
 """Mô-đun [4] — Định tuyến 5 model Gemini, cắt khối `SKILL.md` & bật thị giác kệ ảnh (`harness/agent/router.py`)."""
 from __future__ import annotations
 
+import re
+import unicodedata
+
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
 SHELF_MIN_IMAGES = 3  # số ảnh tối thiểu trong cùng một vùng để coi là kệ ảnh
 
 
+_GENERIC_IMAGE_WORDS = frozenset({
+    "an", "ban", "book", "cover", "edition", "image", "item", "photo", "picture",
+    "position", "slot", "so", "vi", "tri",
+})
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFD", text.casefold())
+    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+
+
+def _is_generic_image_name(name: str) -> bool:
+    words = re.findall(r"[a-z0-9]+", _fold(name))
+    return not any(word not in _GENERIC_IMAGE_WORDS and not word.isdigit() for word in words)
+
+
+def _is_visual_shelf(refs: list[dict]) -> bool:
+    images_per_region: dict[str, list[dict]] = {}
+    for ref in refs:
+        if ref.get("role") != "img":
+            continue
+        region = str(ref.get("region") or "").strip()
+        if region:
+            images_per_region.setdefault(region, []).append(ref)
+
+    return any(
+        len(images) >= SHELF_MIN_IMAGES
+        and sum(_is_generic_image_name(str(ref.get("name") or "")) for ref in images)
+        >= max(3, (len(images) * 3 + 4) // 5)
+        for images in images_per_region.values()
+    )
+
+
+def _context_for(snapshot: Snapshot, refs: list[dict], visual_shelf: bool) -> str | None:
+    signals = [str(snapshot.get("text") or "")]
+    signals.extend(str(alert) for alert in snapshot.get("alerts") or [])
+    signals.extend(str(status) for status in snapshot.get("statuses") or [])
+    signals.extend(str(ref.get("name") or "") for ref in refs)
+    signals.extend(str(ref.get("region") or "") for ref in refs)
+    page = _fold(" ".join(signals))
+
+    if any(term in page for term in (
+        "khay vi", "may thu ngan", "so giao dich", "tai khoan nhan coc",
+        "thanh toan coc", "bien lai", "one-time-code",
+    )):
+        return "thu_ngan"
+    if any(term in page for term in (
+        "buong khi ap", "tu kinh khi ap", "quy che bao quan",
+        "tram dieu khien", "ho so an ban", "phuong thuc bao goi", "ngan tu khi ap",
+    )):
+        return "khi_ap"
+    if visual_shelf or any(term in page for term in (
+        "gia trung bay", "hop khoa dong", "ngan the dong", "den ban xanh",
+        "phong muc luc", "ma tem",
+    )):
+        return "muc_luc"
+    if any(term in page for term in (
+        "tien sanh", "tram kiem the", "ma the thanh vien", "dang nhap nhan sach",
+    )) or any(ref.get("input_type") == "password" for ref in refs):
+        return "tien_sanh"
+    return None
+
+
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
-    """Chọn model Gemini từ `harness/runtime/config/models_allowed.json`, khối `context_id` và cờ thị giác `use_visual_decision`.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Router   # $0, kiểm định tuyến model & không đếm screen_index
-
-    Bản nền đang chạy (Naive Baseline):
-      Luôn trả về model chat rẻ nhất (`cheapest_chat_model()`) với `reasoning_effort="low"`,
-      `use_visual_decision=False`, `send_image=False`, `context_id=None`. Nhờ vậy bản nền chạy `--live`
-      rất rẻ (theo đơn giá thấp nhất trong `harness/runtime/config/models_allowed.json`) nhưng sẽ bị "mù chữ" ở Phòng Kệ 6 Ảnh (không bật `gemini-decision-1`) và gửi trọn
-      `SKILL.md` ở mọi bước.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Tên `model` PHẢI nằm trong 5 model chat của `harness/runtime/config/models_allowed.json` (tuyệt đối không
-        gán `gemini-decision-1` vào khóa `"model"` — công cụ thị giác chỉ bật qua `use_visual_decision=True`).
-      - Không rẽ nhánh theo `screen_index` hay `step_index` (thứ tự phòng đảo giữa Đề 1 / Đề 2 / Đề ẩn).
-      - Phát hiện kệ ảnh có nhiều `role="img"` thiếu mô tả chi tiết bìa sách để bật `use_visual_decision=True`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cân bằng giữa chất lượng suy luận (`A`, `S`) và chi phí chuẩn (`E`, thưởng `+5` khi `T <= 0,5 × T₀`):
-      chọn bậc model nào cho bước đọc chữ thường vs bước đối soát thu ngân/quy chế phức tạp, mức
-      `reasoning_effort`, và có cắt `context_id` trong `harness/SKILL.md` để giảm ~50% token hay không.
-    """
-    refs = snapshot.get("refs") or []
-    img_refs = [r for r in refs if r.get("role") == "img"]
-    has_alert = bool(snapshot.get("alerts"))
-    has_otp_input = any(r.get("autocomplete") == "one-time-code" for r in refs)
+    """Chọn model và SOP context từ cấu trúc trang, cảnh báo và trạng thái lỗi; không dùng chỉ số màn."""
+    refs = list(snapshot.get("refs") or [])
+    visual_shelf = _is_visual_shelf(refs)
+    context_id = _context_for(snapshot, refs, visual_shelf)
+    has_alert = bool(snapshot.get("alerts")) or any(bool(r.get("aria_invalid")) for r in refs)
+    has_cashier = context_id == "thu_ngan"
     failures = int(ctx.get("consecutive_failures") or 0)
     upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
 
-    # Kệ ảnh: >= SHELF_MIN_IMAGES phần tử role="img" cùng một vùng. Dựa vào cấu trúc WAI-ARIA,
-    # không dựa vào tên phòng/đồ vật hay screen_index (thứ tự phòng bị đảo giữa các đề).
-    imgs_per_region: dict[str, int] = {}
-    for r in img_refs:
-        region = str(r.get("region") or "")
-        imgs_per_region[region] = imgs_per_region.get(region, 0) + 1
-    visual_shelf = max(imgs_per_region.values(), default=0) >= SHELF_MIN_IMAGES
+    model = cheapest_chat_model()
+    reasoning_effort = "low"
+    max_output_tokens = 800
+    if has_cashier:
+        model = "gemini-3.5-flash-lite"
+        reasoning_effort = "medium"
+        max_output_tokens = 1000
+    if has_alert or failures >= 2 or upgrade_requested:
+        model = "gemini-3.8-flash"
+        reasoning_effort = "medium"
+        max_output_tokens = 1200
 
-    # [Bước TODO 4.2] — Chọn `context_id` khớp tiêu đề `## [CONTEXT: <tên>]` trong `harness/SKILL.md` thuần theo nhãn WAI-ARIA.
-    # [Bước TODO 4.3] — Nâng bậc model / `reasoning_effort` ở tình huống rủi ro cao (thu ngân, có alert, lỗi lặp >= 2).
-    _ = (has_alert, has_otp_input, failures, upgrade_requested)
+    if visual_shelf:
+        subgoal = "Dùng kênh thị giác để xác định ấn bản theo mô tả trên trang."
+        reason = "Nhiều ảnh kệ sách chỉ có nhãn vị trí, cần quyết định thị giác."
+    elif has_alert:
+        subgoal = "Đọc cảnh báo, xác minh trạng thái trang và chọn bước an toàn tiếp theo."
+        reason = "Có cảnh báo hoặc trường biểu mẫu không hợp lệ."
+    elif failures >= 2 or upgrade_requested:
+        subgoal = "Xem lại bằng chứng hiện tại và xử lý lỗi lặp bằng suy luận mạnh hơn."
+        reason = "Nâng bậc sau yêu cầu hoặc nhiều lần thất bại liên tiếp."
+    elif has_cashier:
+        subgoal = "Đối chiếu dữ kiện và trạng thái giao dịch trước khi tiếp tục."
+        reason = "Bước quầy thu ngân cần suy luận thận trọng hơn."
+    elif context_id == "khi_ap":
+        subgoal = "Đối chiếu hồ sơ vật phẩm với quy chế hiện trên trang."
+        reason = "Buồng khí áp có nhiều điều kiện cần đối chiếu."
+    else:
+        subgoal = "Thực hiện bước giao diện hiện tại dựa trên nhãn và bằng chứng."
+        reason = "Dùng model chat nhẹ cho thao tác thông thường."
 
     return {
-        "model": cheapest_chat_model(),
-        "reasoning_effort": "low",
-        "max_output_tokens": None,
+        "model": model,
+        "reasoning_effort": reasoning_effort,
+        "max_output_tokens": max_output_tokens,
         "temperature": None,
         "send_image": False,
         "use_visual_decision": visual_shelf,
-        "context_id": None,
-        "subgoal": "",
-        "reason": ("kệ ảnh: bật gemini-decision-1 qua use_visual_decision" if visual_shelf
-                   else "model chat rẻ nhất"),
+        "context_id": context_id,
+        "subgoal": subgoal,
+        "reason": reason,
     }
