@@ -14,8 +14,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 ---
 
-- **Tên đội:** TODO
-- **Thành viên:** TODO *(khớp với `TEAM.md` ở gốc repo)*
+- **Tên đội:** SaiGonTeam
+- **Thành viên:** Phạm Trấn Quốc, Đỗ Hoàng Vũ, Trần Quốc Tuấn Khanh *(khớp với `TEAM.md` ở gốc repo)*
 
 ## 1. Các lựa chọn kiến trúc của đội
 
@@ -32,15 +32,15 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** Bộ định tuyến nhận diện kệ ảnh và từng khu vực từ nhãn WAI-ARIA/nội dung snapshot, không dựa vào `screen_index`. Dùng model chat nhẹ cho bước thường, nâng bậc ở quầy thu ngân, khi có cảnh báo hoặc lỗi lặp; tách `gemini-decision-1` thành công cụ thị giác.
+- **Đánh đổi:** Chỉ tăng chi phí ở bước cần suy luận/rủi ro cao. Nén bố cục JSON và khoảng trắng nhưng giữ nguyên nội dung hiện tại, các `ref`, lời ủy quyền và bộ nhớ; mức tiết kiệm thực tế cần đo trên lượt chạy.
 
 ### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** TODO
-- **Đánh đổi:** TODO
+- **Quyết định:** Dùng một lượt chat; nếu JSON/hành động không hợp lệ thì thử lại đúng một lần với hướng dẫn định dạng rõ ràng. SOP chia thành bốn khối `CONTEXT` theo phòng, diễn đạt quy tắc tổng quát thay vì đáp án cố định.
+- **Đánh đổi:** Retry có thể tốn thêm một lượt gọi, nhưng giữ tổng số gọi trong giới hạn runtime và để runtime fallback nếu lần thử lại vẫn sai. Context routing giảm SOP được nạp cho mỗi bước; phần prompt hiện tại không bị lược bỏ để tránh mất bằng chứng.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
