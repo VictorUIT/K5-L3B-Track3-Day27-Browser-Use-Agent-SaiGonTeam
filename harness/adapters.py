@@ -17,14 +17,59 @@ Lệnh dùng hằng ngày:
 """
 from __future__ import annotations
 
+from typing import Any, Callable, Mapping
+
+from harness.agent import browser_tools as _browser_tools
+from harness.agent import memory as _memory
+from harness.agent import router as _router
+from harness.agent import security_gate as _security_gate
 from harness.agent.agent_loop import run_agent_step
-from harness.agent.browser_tools import execute_action, verify_outcome
 from harness.agent.compress_context import compress_context
-from harness.agent.memory import update_memory
 from harness.agent.perception import observe_page
-from harness.agent.router import select_model
-from harness.agent.security_gate import security_gate
 from harness.pipelines.script_pipeline import run_script_pipeline
+from harness.runtime.models_catalog import cheapest_chat_model
+
+# Bọc an toàn: runtime KHÔNG bắt ngoại lệ của các hàm dưới đây, một lỗi lạ ở đề ẩn sẽ làm sập cả phòng
+# ("lỗi code Python"). Khi hàm gốc ném lỗi, lùi về hành vi an toàn thay vì để phòng chết.
+
+
+def update_memory(snapshot: Any, memory: dict[str, Any], ctx: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    try:
+        return _memory.update_memory(snapshot, memory, ctx)
+    except Exception:  # noqa: BLE001
+        return memory  # giữ nguyên bộ nhớ
+
+
+def select_model(snapshot: Any, ctx: Any) -> dict[str, Any]:
+    try:
+        return _router.select_model(snapshot, ctx)
+    except Exception:  # noqa: BLE001
+        return {"model": cheapest_chat_model(), "reasoning_effort": "low", "max_output_tokens": None,
+                "temperature": None, "send_image": False, "use_visual_decision": False,
+                "context_id": None, "subgoal": "", "reason": "select_model lỗi -> route mặc định"}
+
+
+def security_gate(snapshot: Any, action: Any, ctx: Any, trusted: Mapping[str, Any]) -> dict[str, Any]:
+    try:
+        return _security_gate.security_gate(snapshot, action, ctx, trusted)
+    except Exception as exc:  # noqa: BLE001
+        return {"verdict": "BLOCK", "reason": f"security_gate lỗi ({type(exc).__name__}) -> chặn cho an toàn"}
+
+
+def execute_action(page: Any, snapshot: Any, action: Any) -> dict[str, Any]:
+    try:
+        return _browser_tools.execute_action(page, snapshot, action)
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error_code": "EXEC_ERROR", "need_reobserve": True,
+                "detail": f"execute_action lỗi {type(exc).__name__}: {str(exc)[:120]}"}
+
+
+def verify_outcome(snapshot: Any, ctx: Any, tools: Mapping[str, Callable[..., Any]]) -> dict[str, Any]:
+    try:
+        return _browser_tools.verify_outcome(snapshot, ctx, tools)
+    except Exception as exc:  # noqa: BLE001
+        return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR",
+                "reason": f"verify_outcome lỗi {type(exc).__name__} -> dừng, không gửi lại thanh toán"}
 
 __all__ = [
     "run_script_pipeline",
