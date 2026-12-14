@@ -260,6 +260,8 @@ def button_kind(item: Mapping[str, Any] | None, snapshot: Mapping[str, Any], act
     name, region = fold(item.get("name")), fold(item.get("region"))
     if name.startswith("cat lai"):
         return "close_closeup"
+    if re.search(r"^copy\b|\bcopy$|sao chep", name):
+        return "copy"
     if item.get("in_dialog") and re.search(r"\bdong\b|close|^x$|×", name):
         return "dialog_close"
     in_otp_region = str(item.get("region") or "") in otp_regions(snapshot)
@@ -272,11 +274,18 @@ def button_kind(item: Mapping[str, Any] | None, snapshot: Mapping[str, Any], act
         return "cancel"
     if re.search(r"thanh toan lai|chua ghi nhan|gui lai|thu lai", name):
         return "retry_pay"
-    if explicit == "pay" or re.search(r"thanh toan|dat coc|nop coc", name):
+    if explicit == "pay" or re.search(r"\bthanh toan\b|^(?:dat|nop) coc\b", name):
         return "submit_pay"
     if re.search(r"mo chot|mo khoa", name):
         return "unlock"
     return ""
+
+
+def is_fillable(item: Mapping[str, Any] | None) -> bool:
+    """Phần tử nhận được fill/select: ô nhập, ô chọn, vùng soạn thảo (không phải nút, link, ảnh)."""
+    if not item:
+        return True  # không thấy phần tử: để bước thực thi báo NOT_FOUND
+    return item.get("role") in FORM_ROLES or str(item.get("tag") or "") in ("input", "select", "textarea")
 
 
 def form_controls(snapshot: Mapping[str, Any], region: str | None = None) -> list[dict[str, Any]]:
