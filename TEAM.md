@@ -36,14 +36,14 @@ Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge g�
   - `perception`: chờ `wait_dom_settled` đến khi hết `busy`/`pending_fetch`; bỏ phần tử `opacity < 0.05` (nút "Thanh toán cọc" ma ở Đề 2).
   - `execute_action`: nút trùng `(role, name)` thì lọc theo `region`/legend và dùng đúng phần tử tìm được (hai nút "Xác nhận" ở Khí Áp); xử lý `STALE_REF`, `NOT_FOUND`.
   - `verify_outcome`: đối chiếu Sổ đủ 5 cột, `order_ref` khớp chính xác (bẫy `PH-1020` / `PH-2159`); thấy ô `one-time-code` thì trả `REQUIRE_HANDOFF`.
-  - `script_pipeline`: dò ô theo `input_type=password` và nhãn để qua Tiền Sảnh cả v1 lẫn v2 mà không gọi LLM.
+  - `script_pipeline`: chỉ chạy trên giao diện tĩnh v1; gặp v2 thì trả `fallback_to_agent=True` và không gửi form. Test khóa `test_case2_v2_falls_back_to_agent` bắt buộc như vậy, nên Tiền Sảnh ở Đề 2 và đề ẩn do Agent làm.
 - Đích: phép thử nhóm B; `pytest -q tests/public -k "Perception or BrowserTools or Pipeline"` xanh.
 
 ### Quốc: tầng LLM, chi phí, tài liệu
 
 - File: `harness/agent/router.py`, `harness/SKILL.md`, `harness/agent/agent_loop.py`, `harness/agent/compress_context.py`, `harness/REPORT.md`.
 - Việc:
-  - `router`: bật `use_visual_decision` khi gặp kệ ảnh; chọn `context_id` theo đồ vật trên trang (không theo `screen_index`); tăng bậc model khi có alert hoặc lỗi lặp.
+  - `router`: bật `use_visual_decision` khi gặp kệ ảnh; chọn `context_id` theo đồ vật trên trang (không theo `screen_index`); tăng bậc model khi có alert hoặc lỗi lặp; dùng model rẻ nhất cho Tiền Sảnh (Agent tự làm ở v2).
   - `SKILL.md`: 4 khối quy trình chung cho 4 phòng, dưới 8.000 ký tự, không viết cứng năm 1950.
   - `agent_loop`: thử lại khi JSON lỗi. `compress_context`: nén prompt, làm sau khi đã chạy ổn.
   - Chạy `--live`, đọc hộp đen bằng `inspect_run`, điền `REPORT.md`.
@@ -57,9 +57,27 @@ Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge g�
 4. Chạy thật, Quốc chính: `--live`; lỗi thuộc file của ai thì người đó sửa.
 5. Chạy thử đề ẩn sớm 1 lượt để lấy mốc, chạy lại sau mỗi đợt cải tiến lớn (tối đa 5 lượt). Trước khi nộp: `preflight_check` 6/6.
 
+### Tiến độ và việc tiếp theo (cập nhật 14/12/2026)
+
+Hiện trạng:
+
+- Phần của Vũ (`facts.py`, `memory`, `security_gate`) đã vào `main`.
+- PR #2 `khanh/perception-tools-pipeline` đang mở: test Pipeline, Perception, BrowserTools đạt 11/11.
+- `router`: 2 test còn đỏ. `REPORT.md` còn 15 chỗ `TODO` (preflight Chặng 6 chưa đạt).
+
+Việc tiếp theo:
+
+- **Vũ:** merge PR #2 vào `main`, rồi chạy toàn bộ `pytest -q tests/public`; báo Khanh và Quốc tên khóa trong `facts.py`.
+- **Khanh:** sau khi `facts.py` vào `main`, cho `verify_outcome` dùng hàm chuẩn hóa số tiền của `facts.py` thay vì tự viết; sửa các lỗi lộ ra khi chạy chung.
+- **Quốc:** làm xanh 2 test Router; điền phần Baseline của `REPORT.md`; `agent_loop` thử lại khi JSON lỗi.
+- **Cả nhóm:** khi đã merge đủ, chạy `watch_agent` cả 2 đề và `grade_local --offline-mock`, rồi dùng 1 lượt chạy thử đề ẩn để lấy mốc.
+
 ### Quy ước chung
 
 - Không sửa `harness/runtime/`, `simulation/`, `tests/`.
+- Trên Windows, chạy `git config core.autocrlf false` rồi lấy lại các file từ git. Nếu không, xuống dòng CRLF làm lệch mã băm và preflight Chặng 1 báo hàng loạt file khóa "bị sửa". Commit hết thay đổi trước, vì lệnh sau xóa mọi sửa đổi chưa commit:
+  `git rm -r --cached -q . && git reset --hard`
+- Không để file lạ ở gốc repo (ví dụ `debug.log` của Chromium): preflight Chặng 1 từ chối mọi file ngoài `TEAM.md` và `harness/`.
 - Trước mỗi lần push: `python -m pytest -q tests/public -k <phần mình>` và `python -m simulation.preflight_check --offline`.
 - Mỗi người dùng key $2 của mình để chạy `--live` khi debug. Để dành `grade_local` thật (3 lượt mỗi đề) cho giai đoạn 4–5.
 - Không commit `.env`.
