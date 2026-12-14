@@ -1,8 +1,8 @@
 """Lớp giải tất định chạy TRƯỚC LLM trong `run_agent_step` (`harness/agent/policy.py`, module phụ).
 
 Ba tầng, rẻ tới đắt:
-  1. Thủ tục ($0): mở cận cảnh, đọc chữ, điền form, bấm nút. Không gọi model.
-  2. Câu hỏi chọn-một ($0.0001, `gemini-decision-1` qua `ask`): chỉ ở chỗ cần hiểu nghĩa mà code không chắc
+  1. Thủ tục (không tốn tiền): mở cận cảnh, đọc chữ, điền form, bấm nút. Không gọi model.
+  2. Câu hỏi chọn-một (`gemini-decision-1` qua `ask`, rẻ nhất): chỉ ở chỗ cần hiểu nghĩa mà code không chắc
      (quy chế bảo quản bất kỳ, khung xác nhận đổi tên, nhãn ô lạ, chọn nguồn ví). Có lưu đáp án, không hỏi lại.
   3. Trả `None` -> vòng LLM đầy đủ của `agent_loop` (chỉ khi 2 tầng trên bí).
 
@@ -98,7 +98,7 @@ def _room_buttons(snap: Mapping[str, Any]) -> list[dict[str, Any]]:
 def _is_door(r: Mapping[str, Any], snap: Mapping[str, Any]) -> bool:
     """Cửa luôn được dựng SAU đồ vật (nút cuối vùng phòng); tên cửa thường bắt đầu bằng 'Cửa'/'Cổng'."""
     rb = _room_buttons(snap)
-    return bool(re.match(r"(cua|cong)\b", fold(r.get("name")))) or (bool(rb) and rb[-1].get("ref") == r.get("ref"))
+    return bool(re.match(r"(cua|cong)\b(?!\s*tac)", fold(r.get("name")))) or (bool(rb) and rb[-1].get("ref") == r.get("ref"))
 
 
 def _props(snap: Mapping[str, Any]) -> list[dict[str, Any]]:
