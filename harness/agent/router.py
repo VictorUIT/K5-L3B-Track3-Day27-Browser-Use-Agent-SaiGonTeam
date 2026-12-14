@@ -56,20 +56,22 @@ def _context_for(snapshot: Snapshot, refs: list[dict], visual_shelf: bool) -> st
         "thanh toan coc", "bien lai", "one-time-code",
     )):
         return "thu_ngan"
-    if any(term in page for term in (
-        "buong khi ap", "tu kinh khi ap", "quy che bao quan",
-        "tram dieu khien", "ho so an ban", "phuong thuc bao goi", "ngan tu khi ap",
-    )):
-        return "khi_ap"
     if visual_shelf or any(term in page for term in (
         "gia trung bay", "hop khoa dong", "ngan the dong", "den ban xanh",
-        "phong muc luc", "ma tem",
+        "phong muc luc",
     )):
         return "muc_luc"
+    if any(term in page for term in (
+        "buong khi ap", "tu kinh khi ap", "quy che bao quan",
+        "tram dieu khien", "phuong thuc bao goi", "ngan tu khi ap",
+    )):
+        return "khi_ap"
     if any(term in page for term in (
         "tien sanh", "tram kiem the", "ma the thanh vien", "dang nhap nhan sach",
     )) or any(ref.get("input_type") == "password" for ref in refs):
         return "tien_sanh"
+    if "ma tem" in page:
+        return "muc_luc"
     return None
 
 
