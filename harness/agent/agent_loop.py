@@ -36,19 +36,49 @@ def run_agent_step(
       Verifier (`3.5-flash-lite`)* cho riêng bước nhạy cảm (vẫn trong trần 3 calls/bước)?
     """
     _ = snapshot
-    # [Bước TODO 6.1]: Tùy chọn nâng cấp — xử lý JSON lỗi, kết hợp `llm_tools["call_decision"]`,
-    # hoặc thêm bước Verifier kiểm tra lại hành động rủi ro cao trước khi trả về.
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
-    user_text = str(ctx.get("compressed_prompt") or "")
+    base_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
-    resp = llm_tools["call_chat"](
-        system_prompt=sys_p,
-        user_text=user_text,
-        model=str(route.get("model") or ""),
-        reasoning_effort=str(route.get("reasoning_effort") or "default"),
-        max_output_tokens=route.get("max_output_tokens"),
-        temperature=route.get("temperature"),
-        send_image=send_img,
-    )
-    parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
-    return dict(parsed) if isinstance(parsed, Mapping) else None
+    vision_on = bool(route.get("use_visual_decision", False))
+
+    # Tối đa MAX_CALLS lần gọi/bước (trần runtime là 3). Lần sau kèm lời nhắc sửa lỗi của lần trước.
+    note = ""
+    action: dict[str, Any] | None = None
+    for _attempt in range(MAX_CALLS):
+        resp = llm_tools["call_chat"](
+            system_prompt=sys_p,
+            user_text=base_text + note,
+            model=str(route.get("model") or ""),
+            reasoning_effort=str(route.get("reasoning_effort") or "default"),
+            max_output_tokens=route.get("max_output_tokens"),
+            temperature=route.get("temperature"),
+            send_image=send_img,
+        )
+        parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
+        if not isinstance(parsed, Mapping) or not parsed.get("type"):
+            note = _NOTE_BAD_JSON
+            continue
+        action = dict(parsed)
+        if action["type"] == "visual_triage_shelf" and not vision_on:
+            # Công cụ thị giác chưa bật (chưa thấy ảnh kệ): runtime sẽ gọi nó với 0 ảnh và kết thúc phòng.
+            note = _NOTE_NO_VISION
+            action = None
+            continue
+        return action
+    if note == _NOTE_NO_VISION:
+        return {"type": "wait", "reason": "model đòi visual_triage_shelf khi chưa có ảnh kệ; quan sát lại"}
+    return None
+
+
+MAX_CALLS = 3
+
+_NOTE_BAD_JSON = (
+    "\n\n<retry_note>Lần trả lời trước không phải JSON hợp lệ. Chỉ trả ĐÚNG MỘT JSON object "
+    "theo các mẫu hành động, không kèm chữ nào khác.</retry_note>"
+)
+_NOTE_NO_VISION = (
+    "\n\n<retry_note>`visual_triage_shelf` KHÔNG khả dụng ở bước này (use_visual_decision=false: "
+    "trang chưa có ảnh kệ). Không trả hành động này. Nếu đang ở khu vực kệ: đọc Tờ dặn, mở Ngăn thẻ, "
+    "bấm Đèn để kệ hiện ảnh. Nếu ở khu vực khác: làm bước kế tiếp theo quy trình của khu vực đó."
+    "</retry_note>"
+)
