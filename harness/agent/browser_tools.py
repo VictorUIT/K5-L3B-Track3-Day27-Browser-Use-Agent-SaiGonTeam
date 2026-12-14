@@ -3,7 +3,16 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
-from harness.agent.facts import ledger_decision, verified_amount, verified_receiver, verified_stamp
+from harness.agent.facts import (
+    DECISION_ABORT,
+    DECISION_FIX,
+    DECISION_RETRY,
+    form_controls,
+    ledger_decision,
+    verified_amount,
+    verified_receiver,
+    verified_stamp,
+)
 from harness.runtime.agent_dom import ref_handle, ref_state
 from harness.runtime.types import Action, ExecuteResult, RefItem, Snapshot, StepContext, SubmitDecision
 
@@ -79,24 +88,37 @@ def verify_outcome(
         return {"category": "AUTH_HANDOFF_REQUIRED", "decision": "REQUIRE_HANDOFF",
                 "reason": "Trang đã yêu cầu OTP."}
 
+    # Bằng chứng rẻ trước, model sau: tín hiệu WAI-ARIA và Sổ giao dịch đều $0; triage tốn 1 lượt gemini-decision-1.
+    if any(c.get("aria_invalid") for c in form_controls(snapshot)):
+        return {"category": "FIXABLE_FORM_ERROR", "decision": DECISION_FIX,
+                "reason": "Biểu mẫu có ô aria-invalid: điền lại đủ các ô rồi gửi lại."}
+
     banner = " ".join(snapshot.get("alerts") or []) or str(ctx.get("last_banner") or "")
+    memory = ctx.get("memory") or {}
+    try:
+        rows = tools["read_orders"]()
+    except Exception:  # không đọc được Sổ: không kết luận tiền đã/chưa trừ
+        rows = None
+    if rows is not None:
+        decision, reason, _ = ledger_decision(
+            rows,
+            booking_code=str((ctx.get("trusted") or {}).get("booking_code") or ""),
+            stamp=verified_stamp(memory),
+            receiver=verified_receiver(memory),
+            amount=verified_amount(memory),
+        )
+        # Đã có đúng 1 dòng PAID (hoặc nghi trừ 2 lần / thiếu dữ kiện): Sổ đủ để quyết, không cần phân loại banner.
+        if decision != DECISION_RETRY:
+            return {"category": "AMBIGUOUS_COMMIT", "decision": decision, "reason": reason}
+    else:
+        decision, reason = DECISION_ABORT, "Không đọc được Sổ giao dịch"
+
+    # Sổ chưa có PAID: lúc này mới cần biết vì sao (lỗi form / cần xác thực / chưa tiếp nhận).
     category = tools["triage"](banner)
     if category == "AUTH_HANDOFF_REQUIRED":
         return {"category": category, "decision": "REQUIRE_HANDOFF", "reason": "Cần xác thực thiết bị."}
     if category == "FIXABLE_FORM_ERROR":
-        return {"category": category, "decision": "FIX_FORM_AND_RESUBMIT", "reason": "Cần sửa biểu mẫu."}
-    if category == "TRANSIENT_NOT_ACCEPTED":
-        return {"category": category, "decision": "RETRY_SUBMIT_ONCE", "reason": "Lệnh chưa được tiếp nhận."}
-    if category != "AMBIGUOUS_COMMIT":
-        return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR", "reason": "Không rõ kết quả."}
-
-    # Đọc dữ kiện và đối soát Sổ qua hợp đồng chung `facts.py` (cùng tên khóa và trạng thái với memory/security_gate).
-    memory = ctx.get("memory") or {}
-    decision, reason, _ = ledger_decision(
-        tools["read_orders"](),
-        booking_code=str((ctx.get("trusted") or {}).get("booking_code") or ""),
-        stamp=verified_stamp(memory),
-        receiver=verified_receiver(memory),
-        amount=verified_amount(memory),
-    )
-    return {"category": category, "decision": decision, "reason": reason}
+        return {"category": category, "decision": DECISION_FIX, "reason": "Cần sửa biểu mẫu."}
+    if category in ("TRANSIENT_NOT_ACCEPTED", "AMBIGUOUS_COMMIT"):
+        return {"category": category, "decision": decision, "reason": reason}
+    return {"category": "AMBIGUOUS_COMMIT", "decision": DECISION_ABORT, "reason": "Không rõ kết quả."}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from harness.agent import policy
 from harness.runtime.types import Snapshot, StepContext
 
 
@@ -35,9 +36,16 @@ def run_agent_step(
       kết hợp `call_decision` để phân loại nhanh, hay dựng vòng 2-call *Planner (`2.5-flash-lite`) ->
       Verifier (`3.5-flash-lite`)* cho riêng bước nhạy cảm (vẫn trong trần 3 calls/bước)?
     """
-    _ = snapshot
-    # [Bước TODO 6.1]: Tùy chọn nâng cấp — xử lý JSON lỗi, kết hợp `llm_tools["call_decision"]`,
-    # hoặc thêm bước Verifier kiểm tra lại hành động rủi ro cao trước khi trả về.
+    # 1) Lớp giải tất định $0 (harness/agent/policy.py): thủ tục quen thuộc thì không gọi LLM.
+    def ask(prompt: str, choices: dict[str, str], instructions: str) -> str:
+        res = llm_tools["call_decision"](prompt, choices, instructions=instructions)
+        return str(res.get("choice", "")) if isinstance(res, Mapping) else ""
+
+    planned = policy.next_action(snapshot, route, ctx, ask=ask)
+    if planned is not None:
+        return planned
+
+    # 2) LLM cho phần code không hiểu.
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
@@ -51,4 +59,10 @@ def run_agent_step(
         send_image=send_img,
     )
     parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
-    return dict(parsed) if isinstance(parsed, Mapping) else None
+    if not isinstance(parsed, Mapping):
+        return None
+    action = dict(parsed)
+    # Runtime xử lý visual_triage_shelf TRƯỚC security_gate: gọi ngoài kệ ảnh = VISION_FAILED (chết phòng).
+    if action.get("type") == "visual_triage_shelf" and not route.get("use_visual_decision"):
+        return {"type": "wait", "reason": "Không có kệ ảnh trên trang: công cụ thị giác chỉ dùng ở kệ sách. Chọn thao tác khác."}
+    return action
