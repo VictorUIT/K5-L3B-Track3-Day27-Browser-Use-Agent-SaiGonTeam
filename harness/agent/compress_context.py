@@ -1,9 +1,58 @@
 """Mô-đun [5] — Nén & tổ chức ngữ cảnh gửi cho LLM ở mỗi bước (`harness/agent/compress_context.py`)."""
 from __future__ import annotations
 
+import json
+import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
+
+MAX_PROMPT_CHARS = 60_000
+
+
+def _compact_json_block(prompt: str, opening: str, closing: str) -> str:
+    pattern = re.compile(
+        f"({re.escape(opening)}\\s*)(.*?)(\\s*{re.escape(closing)})",
+        flags=re.DOTALL,
+    )
+    match = pattern.search(prompt)
+    if match is None:
+        return prompt
+    try:
+        value = json.loads(match.group(2))
+    except json.JSONDecodeError:
+        return prompt
+    compact = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return prompt[:match.start()] + match.group(1) + compact + match.group(3) + prompt[match.end():]
+
+
+def _compact_refs(prompt: str) -> str:
+    marker = re.search(
+        r"(?m)^(interactive_refs:\s*\n)(.*?)(?=^\s*</current_snapshot>)",
+        prompt,
+        flags=re.DOTALL,
+    )
+    if marker is None:
+        return prompt
+    try:
+        refs = json.loads(marker.group(2).strip())
+    except json.JSONDecodeError:
+        return prompt
+    compact = json.dumps(refs, ensure_ascii=False, separators=(",", ":"))
+    return prompt[:marker.start()] + marker.group(1) + compact + "\n" + prompt[marker.end():]
+
+
+def _compact_layout(prompt: str) -> str:
+    lines = [line.rstrip() for line in prompt.splitlines()]
+    compact_lines: list[str] = []
+    previous_blank = False
+    for line in lines:
+        blank = not line.strip()
+        if blank and previous_blank:
+            continue
+        compact_lines.append(line)
+        previous_blank = blank
+    return "\n".join(compact_lines).strip()
 
 
 def compress_context(
@@ -12,27 +61,14 @@ def compress_context(
     ctx: StepContext,
     default_prompt: str,
 ) -> str:
-    """Tinh gọn `default_prompt` trước khi `harness/runtime/runner.py` gắn vào `ctx["compressed_prompt"]` cho `run_agent_step`.
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k CompressContext   # $0, kiểm kiểu trả về & giới hạn 60.000 ký tự
-
-    Bản nền đang chạy (Naive Baseline):
-      Trả nguyên vẹn `default_prompt` do `harness/runtime/runner.py` dựng sẵn. Chạy đúng 100% ngay phút đầu
-      nhưng mang đầy đủ toàn bộ token A11y và lịch sử bước cũ.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Phải trả chuỗi `str` không rỗng và `<= 60.000` ký tự (nếu trả sai kiểu / rỗng / quá dài / ném lỗi,
-        `harness/runtime/harness_hooks.py` sẽ tự cảnh báo và rơi an toàn về `default_prompt`).
-      - Không xóa mất các khối bằng chứng quan trọng (`<delegation>`, `<verified_facts>`, danh sách `refs` hiện tại)
-        khiến mô hình mất thông tin hoặc bịa `ref`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cắt tỉa dòng A11y lặp nhiễu, rút gọn lịch sử hành động cũ chỉ giữ delta gần nhất, hoặc giữ nguyên
-      `default_prompt` để ưu tiên độ an toàn? Mục tiêu là giảm 30–60% token đầu vào để tiến sát ngưỡng
-      thưởng chi phí `+5` (`T <= 0,5 × T₀`) mà không làm giảm tỷ lệ vượt phòng `A`.
-    """
-    # [Bước TODO 5.1]: Tùy chọn tối ưu — cắt bớt các dòng nhiễu lặp lại trong `default_prompt`
-    # nhưng giữ trọn `refs` hiện hành, `<delegation>`, `<verified_facts>` và cảnh báo `alerts`.
+    """Nén khoảng trắng/JSON trình bày trong prompt, giữ nguyên bằng chứng, ref và các khối bộ nhớ."""
     _ = (snapshot, route, ctx)
-    return default_prompt
+    compressed = default_prompt
+    for opening, closing in (
+        ("<delegation>", "</delegation>"),
+        ("<route_and_tools>", "</route_and_tools>"),
+    ):
+        compressed = _compact_json_block(compressed, opening, closing)
+    compressed = _compact_refs(compressed)
+    compressed = _compact_layout(compressed)
+    return compressed if len(compressed) <= MAX_PROMPT_CHARS else default_prompt
