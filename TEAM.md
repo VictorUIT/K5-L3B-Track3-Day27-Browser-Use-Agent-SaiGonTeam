@@ -81,19 +81,19 @@ Lượt `--live` với model thật:
   | 2 | nhánh PR #6 | 4/4 phòng (`COMPLETED`), 57 bước | $0,0371 | 0 |
 
   - Nguyên nhân lượt 1: model chat tự trả `visual_triage_shelf` khi chưa có ảnh kệ, và `SKILL.md` còn toàn `TODO`.
-  - PR #6 (`quoc/agent-loop-skill-shelf`, đang mở, chờ Quốc review): `agent_loop` chặn hành động này và thử lại khi JSON lỗi; `SKILL.md` viết đủ 4 khu vực.
+  - PR #6 (`quoc/agent-loop-skill-shelf`, đã merge vào `main`, Quốc chưa review): `agent_loop` chặn hành động này và thử lại khi JSON lỗi; `SKILL.md` viết đủ 4 khu vực.
   - Hộp đen: `runs/20261214-165012-...` (lượt 1), `runs/20261214-165708-...` (lượt 2), trên máy Khanh.
-- PR #5 và PR #6 sửa các file khác nhau, merge độc lập được. Sau khi merge cả hai, cần chạy lại 1 lượt `--live` để kiểm tra.
+- PR #5 (đang mở) và PR #6 (đã merge) sửa các file khác nhau, không xung đột. Sau khi PR #5 merge, cần chạy lại 1 lượt `--live` để kiểm tra.
 
 Việc tiếp theo:
 
 - **Quốc (ưu tiên):**
-  - Review PR #4 (đã merge) và PR #6, đều do Khanh viết trong file của Quốc; Quốc tiếp tục giữ `router`, `agent_loop`, `SKILL.md`.
+  - Review PR #4 và PR #6 (cả hai đã merge), đều do Khanh viết trong file của Quốc; Quốc tiếp tục giữ `router`, `agent_loop`, `SKILL.md`.
   - Xoay bánh số: model bấm "Bánh số i: tăng" 28 lần, mỗi lần 1 lượt gọi model, nên chi phí gấp 3. Cho `agent_loop` dùng `set_lock_wheels` (ảnh hưởng điểm E).
   - Model vẫn định tự điền OTP; hiện chỉ có `security_gate` chặn. Siết lại ở `agent_loop`/`SKILL.md`.
   - Router TODO 4.2 (`context_id`) và 4.3 (nâng bậc model khi có alert, ở quầy thu ngân, hoặc lỗi lặp).
 - **Vũ:** merge PR #5; chạy `preflight_check` đủ 6 chặng (có Chặng 5 ping khóa AI).
-- **Khanh:** sau khi PR #5 và #6 merge, chạy lại `--live` trên `public_case_1` và lượt đầu tiên trên `public_case_2`.
+- **Khanh:** sau khi PR #5 merge, chạy lại `--live` trên `public_case_1` và lượt đầu tiên trên `public_case_2`.
 - **Cả nhóm:** khi `--live` qua 4/4 ổn định ở cả 2 đề, dùng 1 lượt chạy thử đề ẩn để lấy mốc; điền `REPORT.md` (Baseline lấy từ lượt 1 ở trên) để preflight đạt 6/6 trước khi nộp chính thức.
 
 ### Quy ước chung
