@@ -20,6 +20,14 @@ _ACTION_TYPES = frozenset({
     "done",
 })
 
+MAX_CALLS = 3
+
+_NOTE_NO_VISION = (
+    "\n\n<retry_note>`visual_triage_shelf` chưa khả dụng vì `use_visual_decision=false`. "
+    "Không trả hành động này; hãy đọc Tờ dặn, mở Ngăn thẻ và bật Đèn để kệ hiện ảnh, "
+    "hoặc tiếp tục theo quy trình khu vực hiện tại.</retry_note>"
+)
+
 
 def _action_from_response(response: Any) -> tuple[dict[str, Any] | None, str]:
     if not isinstance(response, Mapping):
@@ -55,11 +63,12 @@ def run_agent_step(
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
-    """Gọi chat qua công cụ đã đo; thử lại một lần với hướng dẫn JSON nếu hành động đầu không hợp lệ."""
+    """Gọi chat có đo lường, kiểm tra action JSON và không gọi vision khi route chưa bật."""
     _ = snapshot
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
-    user_text = str(ctx.get("compressed_prompt") or "")
+    base_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
+    vision_on = bool(route.get("use_visual_decision", False))
 
     def call_chat(prompt: str, system_prompt: str = sys_p) -> Any:
         return llm_tools["call_chat"](
@@ -72,16 +81,29 @@ def run_agent_step(
             send_image=send_img,
         )
 
-    response = call_chat(user_text)
-    action, issue = _action_from_response(response)
-    if action is not None:
+    no_vision_requested = False
+    note = ""
+    for _attempt in range(MAX_CALLS):
+        response = call_chat(base_text + note)
+        action, issue = _action_from_response(response)
+        if action is None:
+            note = f"\n\n<retry_note>{issue}. Trả về đúng một action JSON hợp lệ.</retry_note>"
+            continue
+        if action["type"] == "visual_triage_shelf" and not vision_on:
+            # Tránh để runtime gọi vision khi route chưa bật hoặc trang chưa có ảnh kệ.
+            no_vision_requested = True
+            note = _NOTE_NO_VISION
+            continue
+        if action["type"] == "visual_triage_shelf" and _attempt == MAX_CALLS - 1:
+            return {
+                "type": "wait",
+                "reason": "đã hết ngân sách gọi LLM của bước; hoãn quyết định thị giác",
+            }
         return action
 
-    retry_system_prompt = (
-        f"{sys_p}\n\n"
-        f"Your previous response was not a valid action JSON ({issue}). "
-        "Return exactly one supported action JSON object with no markdown or extra text."
-    )
-    retry_response = call_chat(user_text, retry_system_prompt)
-    retry_action, _ = _action_from_response(retry_response)
-    return retry_action
+    if no_vision_requested:
+        return {
+            "type": "wait",
+            "reason": "model yêu cầu vision khi route chưa bật; quan sát lại trước khi tiếp tục",
+        }
+    return None
