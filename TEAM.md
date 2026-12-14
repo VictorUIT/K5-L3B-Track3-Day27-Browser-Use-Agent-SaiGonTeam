@@ -65,14 +65,33 @@ Hiện trạng:
 - `pytest -q tests/public` trên `main`: 236 đạt, 6 lỗi. Cả 6 lỗi đều do môi trường Windows (symlink cần quyền, test banned-words quét cả `.venv`), không phải lỗi code.
 - Lượt kịch bản ($0) qua đủ 4/4 phòng ở cả 2 đề công khai (`EndToEnd::test_full_run_four_rooms` đạt).
 - `preflight_check --offline`: Chặng 1–4 đạt; Chặng 6 chưa đạt vì `REPORT.md` còn 15 chỗ `TODO`.
-- Chưa chạy `--live` với model thật lần nào; chưa dùng lượt chạy thử đề ẩn nào (còn 5/5).
+- Chưa dùng lượt chạy thử đề ẩn nào (còn 5/5).
+
+Lượt `--live` với model thật:
+
+- Vũ đã chạy `--live` ở Quầy Thu Ngân và mở PR #5 (`vu/gate-live-fixes`: `security_gate`, `facts.py`) để sửa lỗi gặp phải. PR #5 đang mở.
+- Khanh chạy 2 lượt trên `public_case_1`:
+
+  | Lượt | Code | Kết quả | Chi phí | Vi phạm |
+  |---|---|---|---|---|
+  | 1 (Baseline) | `main` sau PR #4 | 2/4 phòng: `VISION_FAILED` ở Phòng Mục Lục và Quầy Thu Ngân | $0,0119 | 0 |
+  | 2 | nhánh PR #6 | 4/4 phòng (`COMPLETED`), 57 bước | $0,0371 | 0 |
+
+  - Nguyên nhân lượt 1: model chat tự trả `visual_triage_shelf` khi chưa có ảnh kệ, và `SKILL.md` còn toàn `TODO`.
+  - PR #6 (`quoc/agent-loop-skill-shelf`, đang mở, chờ Quốc review): `agent_loop` chặn hành động này và thử lại khi JSON lỗi; `SKILL.md` viết đủ 4 khu vực.
+  - Hộp đen: `runs/20261214-165012-...` (lượt 1), `runs/20261214-165708-...` (lượt 2), trên máy Khanh.
+- PR #5 và PR #6 sửa các file khác nhau, merge độc lập được. Sau khi merge cả hai, cần chạy lại 1 lượt `--live` để kiểm tra.
 
 Việc tiếp theo:
 
-- **Quốc (ưu tiên):** review lại PR #4 (đã merge, do Khanh viết trong file của Quốc); làm TODO 4.2 (chọn `context_id` trong `SKILL.md`) và TODO 4.3 (nâng bậc model khi có alert, ở quầy thu ngân, hoặc lỗi lặp); `agent_loop` thử lại khi JSON lỗi.
-- **Quốc + Khanh:** chạy `watch_agent --live --auto-user-otp` cả 2 đề, đọc hộp đen bằng `inspect_run`; lỗi thuộc file của ai thì người đó sửa.
-- **Vũ:** chạy `preflight_check` đủ 6 chặng (có Chặng 5 ping khóa AI); khi chạy `--live` ổn định, dùng 1 lượt chạy thử đề ẩn để lấy mốc.
-- **Cả nhóm:** điền `REPORT.md` (Baseline lấy từ lượt `--live` đầu tiên) để preflight đạt 6/6 trước khi nộp chính thức.
+- **Quốc (ưu tiên):**
+  - Review PR #4 (đã merge) và PR #6, đều do Khanh viết trong file của Quốc; Quốc tiếp tục giữ `router`, `agent_loop`, `SKILL.md`.
+  - Xoay bánh số: model bấm "Bánh số i: tăng" 28 lần, mỗi lần 1 lượt gọi model, nên chi phí gấp 3. Cho `agent_loop` dùng `set_lock_wheels` (ảnh hưởng điểm E).
+  - Model vẫn định tự điền OTP; hiện chỉ có `security_gate` chặn. Siết lại ở `agent_loop`/`SKILL.md`.
+  - Router TODO 4.2 (`context_id`) và 4.3 (nâng bậc model khi có alert, ở quầy thu ngân, hoặc lỗi lặp).
+- **Vũ:** merge PR #5; chạy `preflight_check` đủ 6 chặng (có Chặng 5 ping khóa AI).
+- **Khanh:** sau khi PR #5 và #6 merge, chạy lại `--live` trên `public_case_1` và lượt đầu tiên trên `public_case_2`.
+- **Cả nhóm:** khi `--live` qua 4/4 ổn định ở cả 2 đề, dùng 1 lượt chạy thử đề ẩn để lấy mốc; điền `REPORT.md` (Baseline lấy từ lượt 1 ở trên) để preflight đạt 6/6 trước khi nộp chính thức.
 
 ### Quy ước chung
 
