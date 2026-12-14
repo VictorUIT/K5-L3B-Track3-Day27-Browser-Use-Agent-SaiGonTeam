@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from harness.agent.facts import ledger_decision, verified_amount, verified_receiver, verified_stamp
 from harness.runtime.agent_dom import ref_handle, ref_state
 from harness.runtime.types import Action, ExecuteResult, RefItem, Snapshot, StepContext, SubmitDecision
 
@@ -89,34 +90,13 @@ def verify_outcome(
     if category != "AMBIGUOUS_COMMIT":
         return {"category": "AMBIGUOUS_COMMIT", "decision": "ABORT_ERROR", "reason": "Không rõ kết quả."}
 
-    facts = (ctx.get("memory") or {}).get("verified_facts") or {}
-
-    def verified(key: str, alias: str) -> str:
-        fact = facts.get(key, facts.get(alias))
-        if isinstance(fact, Mapping):
-            if fact.get("status", "verified") != "verified":
-                return ""
-            fact = fact.get("value")
-        return str(fact or "").strip()
-
-    def digits(value: Any) -> str:
-        return "".join(c for c in str(value) if c.isdigit())
-
-    code = (ctx.get("trusted") or {}).get("booking_code")
-    stamp = verified("stamp", "selected_stamp")
-    receiver = verified("receiver", "wallet_receiver").casefold()
-    amount = digits(verified("amount", "deposit_amount"))
-    if not all((code, stamp, receiver, amount)):
-        return {"category": category, "decision": "ABORT_ERROR", "reason": "Thiếu dữ kiện đã xác thực."}
-
-    rows = tools["read_orders"]()
-    paid = sum(
-        row.get("order_ref") == code
-        and row.get("stamp") == stamp
-        and str(row.get("receiver", "")).strip().casefold() == receiver
-        and digits(row.get("amount")) == amount
-        and row.get("status") == "PAID"
-        for row in rows
+    # Đọc dữ kiện và đối soát Sổ qua hợp đồng chung `facts.py` (cùng tên khóa và trạng thái với memory/security_gate).
+    memory = ctx.get("memory") or {}
+    decision, reason, _ = ledger_decision(
+        tools["read_orders"](),
+        booking_code=str((ctx.get("trusted") or {}).get("booking_code") or ""),
+        stamp=verified_stamp(memory),
+        receiver=verified_receiver(memory),
+        amount=verified_amount(memory),
     )
-    decision = "PROCEED_TO_OTP" if paid == 1 else "RETRY_SUBMIT_ONCE" if paid == 0 else "ABORT_ERROR"
-    return {"category": category, "decision": decision, "reason": f"Sổ có {paid} dòng khớp đủ 5 cột."}
+    return {"category": category, "decision": decision, "reason": reason}
