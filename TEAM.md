@@ -61,19 +61,19 @@ Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge g�
 
 Hiện trạng:
 
-- Phần của Vũ (`facts.py`, `memory`, `security_gate`) và của Khanh (PR #2) đã vào `main`.
-- `pytest -q tests/public` trên `main`: 232 đạt, 10 lỗi. Trong đó:
+- Phần của Vũ (`facts.py`, `memory`, `security_gate`) và của Khanh (PR #2, PR #3) đã vào `main`.
+- PR #3 sửa lỗi Quầy Thu Ngân: `verify_outcome` giờ dùng `facts.py` để đọc dữ kiện và đối soát Sổ (trước đó không nhận `status: "verified_active"` nên `ABORT_ERROR`).
+- `pytest -q tests/public` trên `main`: 233 đạt, 9 lỗi. Trong đó:
   - 5 lỗi do môi trường Windows (symlink cần quyền, test banned-words quét cả `.venv`), không phải lỗi code.
   - 2 lỗi `TestRouter`: chưa bật `use_visual_decision` ở kệ ảnh.
-  - `EndToEnd::test_full_run_four_rooms`: dừng ở `BLIND_VISUAL_PICK` (kệ ảnh), cùng nguyên nhân với Router.
-  - `EndToEnd::test_cashier_alone_with_prepopulated_memory`: `AGENT_GAVE_UP — dừng theo verify_outcome` ở Quầy Thu Ngân; cần xem `verify_outcome` ghép với `facts.py`.
+  - `EndToEnd::test_full_run_four_rooms`: qua Tiền Sảnh rồi dừng ở `BLIND_VISUAL_PICK` (kệ ảnh), cùng nguyên nhân với Router. Đây là chỗ chặn chính để chạy đủ 4/4 phòng.
 - `REPORT.md` còn 15 chỗ `TODO` (preflight Chặng 6 chưa đạt).
 
 Việc tiếp theo:
 
-- **Vũ:** báo Khanh và Quốc tên khóa trong `facts.py`; cùng Khanh gỡ lỗi `test_cashier_alone_with_prepopulated_memory`.
-- **Khanh:** cho `verify_outcome` dùng hàm chuẩn hóa số tiền của `facts.py` thay vì tự viết; tìm vì sao `verify_outcome` dừng Agent ở Quầy Thu Ngân.
-- **Quốc:** làm xanh 2 test Router; điền phần Baseline của `REPORT.md`; `agent_loop` thử lại khi JSON lỗi.
+- **Quốc (ưu tiên):** làm xanh 2 test Router, bật `use_visual_decision` ở kệ ảnh để `test_full_run_four_rooms` qua được; điền phần Baseline của `REPORT.md`; `agent_loop` thử lại khi JSON lỗi.
+- **Vũ:** báo Quốc tên khóa trong `facts.py`; khi Router xong, chạy `watch_agent` cả 2 đề để kiểm tra 4/4 phòng.
+- **Khanh:** đọc dữ kiện qua `facts.py` khi viết thêm code; hỗ trợ Quốc phần kệ ảnh nếu cần.
 - **Cả nhóm:** khi đã merge đủ, chạy `watch_agent` cả 2 đề và `grade_local --offline-mock`, rồi dùng 1 lượt chạy thử đề ẩn để lấy mốc.
 
 ### Quy ước chung
