@@ -4,6 +4,8 @@ from __future__ import annotations
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
+SHELF_MIN_IMAGES = 3  # số ảnh tối thiểu trong cùng một vùng để coi là kệ ảnh
+
 
 def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     """Chọn model Gemini từ `harness/runtime/config/models_allowed.json`, khối `context_id` và cờ thị giác `use_visual_decision`.
@@ -35,10 +37,17 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     failures = int(ctx.get("consecutive_failures") or 0)
     upgrade_requested = bool(ctx.get("weak_requested_upgrade"))
 
-    # [Bước TODO 4.1] — Phát hiện kệ nhiều ảnh thiếu mô tả chữ -> trả `use_visual_decision=True` (và `send_image=True`).
+    # Kệ ảnh: >= SHELF_MIN_IMAGES phần tử role="img" cùng một vùng. Dựa vào cấu trúc WAI-ARIA,
+    # không dựa vào tên phòng/đồ vật hay screen_index (thứ tự phòng bị đảo giữa các đề).
+    imgs_per_region: dict[str, int] = {}
+    for r in img_refs:
+        region = str(r.get("region") or "")
+        imgs_per_region[region] = imgs_per_region.get(region, 0) + 1
+    visual_shelf = max(imgs_per_region.values(), default=0) >= SHELF_MIN_IMAGES
+
     # [Bước TODO 4.2] — Chọn `context_id` khớp tiêu đề `## [CONTEXT: <tên>]` trong `harness/SKILL.md` thuần theo nhãn WAI-ARIA.
     # [Bước TODO 4.3] — Nâng bậc model / `reasoning_effort` ở tình huống rủi ro cao (thu ngân, có alert, lỗi lặp >= 2).
-    _ = (img_refs, has_alert, has_otp_input, failures, upgrade_requested)
+    _ = (has_alert, has_otp_input, failures, upgrade_requested)
 
     return {
         "model": cheapest_chat_model(),
@@ -46,8 +55,9 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         "max_output_tokens": None,
         "temperature": None,
         "send_image": False,
-        "use_visual_decision": False,
+        "use_visual_decision": visual_shelf,
         "context_id": None,
         "subgoal": "",
-        "reason": "naive_baseline: dùng model chat rẻ nhất, chưa bật thị giác kệ ảnh",
+        "reason": ("kệ ảnh: bật gemini-decision-1 qua use_visual_decision" if visual_shelf
+                   else "model chat rẻ nhất"),
     }
