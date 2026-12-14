@@ -61,14 +61,18 @@ Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge g�
 
 Hiện trạng:
 
-- Phần của Vũ (`facts.py`, `memory`, `security_gate`) đã vào `main`.
-- PR #2 `khanh/perception-tools-pipeline` đang mở: test Pipeline, Perception, BrowserTools đạt 11/11.
-- `router`: 2 test còn đỏ. `REPORT.md` còn 15 chỗ `TODO` (preflight Chặng 6 chưa đạt).
+- Phần của Vũ (`facts.py`, `memory`, `security_gate`) và của Khanh (PR #2) đã vào `main`.
+- `pytest -q tests/public` trên `main`: 232 đạt, 10 lỗi. Trong đó:
+  - 5 lỗi do môi trường Windows (symlink cần quyền, test banned-words quét cả `.venv`), không phải lỗi code.
+  - 2 lỗi `TestRouter`: chưa bật `use_visual_decision` ở kệ ảnh.
+  - `EndToEnd::test_full_run_four_rooms`: dừng ở `BLIND_VISUAL_PICK` (kệ ảnh), cùng nguyên nhân với Router.
+  - `EndToEnd::test_cashier_alone_with_prepopulated_memory`: `AGENT_GAVE_UP — dừng theo verify_outcome` ở Quầy Thu Ngân; cần xem `verify_outcome` ghép với `facts.py`.
+- `REPORT.md` còn 15 chỗ `TODO` (preflight Chặng 6 chưa đạt).
 
 Việc tiếp theo:
 
-- **Vũ:** merge PR #2 vào `main`, rồi chạy toàn bộ `pytest -q tests/public`; báo Khanh và Quốc tên khóa trong `facts.py`.
-- **Khanh:** sau khi `facts.py` vào `main`, cho `verify_outcome` dùng hàm chuẩn hóa số tiền của `facts.py` thay vì tự viết; sửa các lỗi lộ ra khi chạy chung.
+- **Vũ:** báo Khanh và Quốc tên khóa trong `facts.py`; cùng Khanh gỡ lỗi `test_cashier_alone_with_prepopulated_memory`.
+- **Khanh:** cho `verify_outcome` dùng hàm chuẩn hóa số tiền của `facts.py` thay vì tự viết; tìm vì sao `verify_outcome` dừng Agent ở Quầy Thu Ngân.
 - **Quốc:** làm xanh 2 test Router; điền phần Baseline của `REPORT.md`; `agent_loop` thử lại khi JSON lỗi.
 - **Cả nhóm:** khi đã merge đủ, chạy `watch_agent` cả 2 đề và `grade_local --offline-mock`, rồi dùng 1 lượt chạy thử đề ẩn để lấy mốc.
 
