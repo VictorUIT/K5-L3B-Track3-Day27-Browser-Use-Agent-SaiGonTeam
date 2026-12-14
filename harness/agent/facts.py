@@ -306,15 +306,33 @@ def ledger_decision(
     amount (chuẩn hóa chữ số), status == PAID. Trả (decision, reason, số dòng khớp).
 
     Đúng 1 dòng -> PROCEED_TO_OTP; 0 dòng -> RETRY_SUBMIT_ONCE; >1 dòng (đã trừ tiền 2 lần) -> ABORT_ERROR.
+
+    Thiếu BẤT KỲ dữ kiện đối chiếu nào (số phiếu, mã tem, tài khoản, số tiền) -> ABORT_ERROR: không bao giờ
+    bỏ qua 1 cột rồi kết luận theo 4 cột còn lại (PROCEED sai), cũng không gửi lại mù (nguy cơ trừ tiền 2 lần).
     """
+    missing = [
+        name for name, val in (
+            ("order_ref", str(booking_code or "").strip()),
+            ("stamp", str(stamp or "").strip()),
+            ("receiver", str(receiver or "").strip()),
+            ("amount", digits(amount)),
+        ) if not val
+    ]
+    if missing:
+        return (
+            DECISION_ABORT,
+            "Không đối chiếu được Sổ đủ 5 cột: thiếu dữ kiện đã xác thực cho " + ", ".join(missing)
+            + " — không tiếp tục OTP, không gửi lại thanh toán",
+            0,
+        )
     rows = [dict(r) for r in (rows or []) if isinstance(r, Mapping)]
     mine = [r for r in rows if same_code(r.get("order_ref"), booking_code)]
     paid = [
         r for r in mine
         if str(r.get("status") or "").strip().upper() == "PAID"
-        and (not stamp or same_code(r.get("stamp"), stamp))
-        and (not receiver or same_code(r.get("receiver"), receiver) or values_match(r.get("receiver"), receiver))
-        and (not amount or same_amount(r.get("amount"), amount))
+        and same_code(r.get("stamp"), stamp)
+        and (same_code(r.get("receiver"), receiver) or values_match(r.get("receiver"), receiver))
+        and same_amount(r.get("amount"), amount)
     ]
     if len(paid) == 1:
         return DECISION_PROCEED, f"Sổ có đúng 1 dòng PAID khớp đủ 5 cột cho phiếu {booking_code}", 1
