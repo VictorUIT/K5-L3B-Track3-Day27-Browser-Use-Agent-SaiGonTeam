@@ -505,10 +505,13 @@ def _chamber(snap: Mapping[str, Any], ctx: Mapping[str, Any], st: dict[str, Any]
         if _content_kind(snap) == "terminal" and len(st["papers"]) >= 2:
             pass
         else:
-            nxt = _prop_for(snap, st, "paper", "paper_m2") if len(st["papers"]) < 2 else None
-            if nxt is not None or _closer(snap) is not None or any(fold(r.get("name")) not in st["props"] for r in _props(snap)):
-                if nxt is not None and _closer(snap) is None:
-                    return _click_prop(nxt, st, f"đọc «{nxt.get('name')}»")
+            # Hồ sơ và quy chế cùng loại paper. Chỉ mở tài liệu chưa đọc.
+            unseen = [r for r in _props(snap) if fold(r.get("name")) not in st["props"]]
+            if unseen or _closer(snap) is not None:
+                if len(st["papers"]) < 2 and _closer(snap) is None:
+                    for r in unseen:
+                        if re.search(HINTS["paper_m2"], fold(r.get("name"))):
+                            return _click_prop(r, st, f"đọc «{r.get('name')}»")
                 a = _explore(snap, st, "đọc hồ sơ/quy chế và bảng điều khiển")
                 if a.get("type") != "_giveup":
                     return a
