@@ -158,6 +158,10 @@ def _content_kind(snap: Mapping[str, Any]) -> str:
         return "drawer"
     if any(is_otp_input(r) for r in refs) or any(infer_field(c) == "artifact_stamp" for c in combos):
         return "cashier"
+    # Sau khi gửi, cảnh báo biên lai thay thế toàn bộ form của máy thu ngân.
+    if any(r.get("role") == "button" and r.get("region") != ROOM
+           and button_kind(r, snap) in ("proceed_receipt", "retry_pay") for r in refs):
+        return "cashier"
     if any(infer_field(c) in ("package", "cabinet") for c in combos) or any(
             re.search(r"cum dieu khien", fold(r.get("region"))) for r in refs):
         return "terminal"
@@ -645,9 +649,7 @@ def _cashier(snap: Mapping[str, Any], ctx: Mapping[str, Any], st: dict[str, Any]
         kinds = {id(r): button_kind(r, snap) for r in buttons}
         proceed = next((r for r in buttons if kinds[id(r)] == "proceed_receipt"), None)
         retry = next((r for r in buttons if kinds[id(r)] == "retry_pay"), None)
-        if len(buttons) == 2 and (proceed is None or retry is None):
-            proceed, retry = proceed or buttons[0], retry or buttons[1]  # thứ tự dựng cố định
-        if decision == DECISION_PROCEED and proceed is not None:
+        if decision == DECISION_PROCEED and ctx.get("ledger_checked") and proceed is not None:
             return _click(proceed, "Sổ có đúng 1 dòng PAID khớp phiếu → sang bước xác thực")
         if decision == DECISION_RETRY and ctx.get("ledger_checked") and retry is not None:
             return _click(retry, "Sổ chưa có PAID khớp phiếu → gửi lại đúng 1 lần", field="pay")
