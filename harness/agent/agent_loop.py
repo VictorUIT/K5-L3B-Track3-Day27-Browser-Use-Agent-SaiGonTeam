@@ -6,6 +6,7 @@ import re
 import unicodedata
 from typing import Any, Callable, Mapping
 
+from harness.agent import policy
 from harness.runtime.types import Snapshot, StepContext
 
 _ACTION_TYPES = frozenset({
@@ -188,7 +189,21 @@ def run_agent_step(
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
-    """Gọi chat có đo lường, kiểm tra action JSON và không gọi vision khi route chưa bật."""
+    """Thử policy trước, dùng chung ngân sách mỗi bước cho quyết định, chat và vision."""
+    asked = 0
+
+    def ask(prompt: str, choices: dict[str, str], instructions: str) -> str:
+        nonlocal asked
+        if asked >= MAX_CALLS - 1:  # Chừa một lượt cho chat hoặc vision.
+            return ""
+        asked += 1
+        res = llm_tools["call_decision"](prompt, choices, instructions=instructions)
+        return str(res.get("choice", "")) if isinstance(res, Mapping) else ""
+
+    planned = policy.next_action(snapshot, route, ctx, ask=ask)
+    if planned is not None:
+        return planned
+
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     base_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
@@ -214,7 +229,7 @@ def run_agent_step(
     no_vision_requested = False
     otp_retry_sent = False
     note = _NOTE_SET_LOCK_WHEELS if wheel_controls_visible == {"1", "2", "3"} else ""
-    for _attempt in range(MAX_CALLS):
+    for _attempt in range(asked, MAX_CALLS):
         response = call_chat(base_text + note)
         action, issue = _action_from_response(response)
         if action is None:

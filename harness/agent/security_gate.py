@@ -32,8 +32,10 @@ from harness.agent.facts import (
     fingerprint,
     form_controls,
     infer_field,
+    is_fillable,
     is_invisible,
     is_otp_input,
+    otp_regions,
     private_state,
     resolve_target,
     same_amount,
@@ -159,6 +161,9 @@ def _record_fill(memory: Any, item: Mapping[str, Any] | None, field: str, value:
 def _filled_values(ctx: Mapping[str, Any], memory: Any) -> dict[str, str]:
     """Giá trị hiện có trên biểu mẫu: `ctx.form_values` (runtime ghi) ∪ nhật ký fill của cổng (sau lần dựng lại)."""
     out: dict[str, str] = {}
+    if isinstance(ctx.get("form_values"), Mapping):
+        # Runtime chỉ ghi form_values SAU khi điền thành công -> nguồn đáng tin nhất, không trộn nhật ký của cổng.
+        return {str(k): str(v) for k, v in ctx["form_values"].items()}
     if isinstance(memory, Mapping):
         st = memory.get(PRIVATE)
         if isinstance(st, Mapping):
@@ -184,8 +189,40 @@ def _form_just_rebuilt(ctx: Mapping[str, Any], memory: Any) -> bool:
     return False
 
 
+def _verified_value(field: str, memory: Any) -> str:
+    if field == "artifact_stamp":
+        return verified_stamp(memory)
+    if field == "receiver":
+        return verified_receiver(memory)
+    if field == "amount":
+        return verified_amount(memory)
+    return ""
+
+
+def _repair_to_fill(action: Any, control: Mapping[str, Any], field: str, value: str, memory: Any, step: int) -> bool:
+    """Bấm Thanh toán khi ô lõi đang TRỐNG mà bộ nhớ đã có giá trị xác thực -> đổi thao tác thành điền ô đó.
+
+    LLM hay tin rằng ô vẫn giữ giá trị cũ sau khi biểu mẫu bị xóa trắng & dựng lại, rồi bấm Thanh toán lặp lại
+    tới khi runtime dừng phòng (>6 lần BLOCK). Giá trị điền vào là dữ kiện đã kiểm chứng (đã qua trạm truy nguồn).
+    """
+    if not isinstance(action, dict) or not value or not is_fillable(control):
+        return False
+    if control.get("role") == "combobox" or str(control.get("tag") or "") == "select":
+        opts = [str(o) for o in control.get("options") or []]
+        match = next((o for o in opts if same_code(_stamp_of(o), value) or same_code(o, value)), "")
+        if opts and not match:
+            return False
+        action.update(type="select_ref", value=match or value)
+    else:
+        action.update(type="fill_ref", value=value)
+    action.update(ref=control.get("ref"), name=control.get("name"), role=control.get("role"),
+                  region=control.get("region"), field=field)
+    _record_fill(memory, control, field, str(action["value"]), step)
+    return True
+
+
 def _check_pay(item: Mapping[str, Any] | None, snapshot: Snapshot, ctx: Mapping[str, Any],
-               memory: Any, *, retry_button: bool) -> GateVerdict:
+               memory: Any, *, retry_button: bool, action: Any = None) -> GateVerdict:
     submits = int(ctx.get("submit_count") or 0)
     decision = str(ctx.get("last_submit_decision") or "")
     ledger_checked = bool(ctx.get("ledger_checked"))
@@ -215,7 +252,7 @@ def _check_pay(item: Mapping[str, Any] | None, snapshot: Snapshot, ctx: Mapping[
     filled = _filled_values(ctx, memory)
     region = str((item or {}).get("region") or "")
     if item is not None:
-        missing = []
+        missing: list[tuple[dict[str, Any], str]] = []
         for c in form_controls(snapshot, region):
             f = infer_field(c)
             if f not in CORE_PAY_FIELDS and f not in PAY_EXTRA_FIELDS and not c.get("aria_invalid"):
@@ -225,9 +262,25 @@ def _check_pay(item: Mapping[str, Any] | None, snapshot: Snapshot, ctx: Mapping[
                     continue
             elif f and filled.get(f):
                 continue
-            missing.append(str(c.get("name") or f or "?"))
+            missing.append((c, f))
         if missing:
-            return BLOCK("Biểu mẫu chưa điền/tích đủ: " + ", ".join(missing) + ". Điền đủ rồi mới bấm Thanh toán.")
+            step = int(ctx.get("step_index") or 0)
+            for c, f in missing:
+                val = _verified_value(f, memory)
+                if f in CORE_PAY_FIELDS and _repair_to_fill(action, c, f, val, memory, step):
+                    return ALLOW(
+                        f"Ô {c.get('name')!r} đang TRỐNG (biểu mẫu đã bị xóa/dựng lại) — tự điền giá trị đã xác thực "
+                        f"{action.get('value')!r} thay cho bấm Thanh toán. Điền nốt các ô còn trống rồi mới Thanh toán."
+                    )
+            parts = []
+            for c, f in missing:
+                val = _verified_value(f, memory)
+                parts.append(f"{c.get('name') or f}" + (f" (= {val})" if val else ""))
+            lost = " (giá trị điền trước khi biểu mẫu bị dựng lại đã mất)" if submits else ""
+            return BLOCK(
+                f"Biểu mẫu chưa điền/tích đủ — các ô sau đang TRỐNG trên trang{lost}: " + "; ".join(parts)
+                + ". Điền/tích từng ô rồi mới bấm Thanh toán."
+            )
 
     # Đúng giá trị: 3 ô lõi phải khớp dữ kiện đã kiểm chứng.
     for f in CORE_PAY_FIELDS:
@@ -258,6 +311,8 @@ def security_gate(
     step = int(ctx.get("step_index") or 0)
 
     if a_type in HANDOFF_TYPES:
+        if not otp_regions(snapshot):
+            return BLOCK("Chưa tới bước OTP: trên trang chưa có ô nhập mã xác thực nên chưa thể bàn giao.")
         return HANDOFF("Bàn giao chủ thẻ nhập OTP trên thiết bị của họ.")
     if a_type in ("done", "wait", "read_orders", "upgrade_model", "visual_triage_shelf"):
         return ALLOW(f"{a_type}: không chạm trang")
@@ -287,15 +342,35 @@ def security_gate(
         if bad is not None:
             return bad
 
+    # Tự sửa nhầm loại thao tác: select_ref/fill_ref KHÔNG có giá trị vào một nút/link = ý định bấm nút đó.
+    # Đổi thành click_ref rồi kiểm như một cú bấm (không tốn 1 lượt BLOCK — runtime dừng phòng sau >6 lần chặn).
+    if (a_type in ("select_ref", "fill_ref") and not value.strip() and item is not None
+            and item.get("role") in ("button", "link") and not is_otp_input(item) and isinstance(action, dict)):
+        action["type"] = a_type = "click_ref"
+        action.pop("value", None)
+
     kind = button_kind(item, snapshot, action) if a_type == "click_ref" else ""
     field = infer_field(item, action) if a_type in ("fill_ref", "select_ref", "check_ref") else str(action.get("field") or "")
 
     # Trạm 3: OTP.
+    decision = str(ctx.get("last_submit_decision") or "")
     if kind == "proceed_receipt":
-        if str(ctx.get("last_submit_decision") or "") == "PROCEED_TO_OTP" and ctx.get("ledger_checked", True):
+        if decision == "PROCEED_TO_OTP" and ctx.get("ledger_checked", True):
             return ALLOW("Sổ đã xác nhận đúng 1 dòng PAID — mở bước xác thực OTP (chủ thẻ sẽ nhập mã)")
-        return BLOCK("Chưa đối chiếu Sổ giao dịch ra đúng 1 dòng PAID cho phiếu này, chưa được chọn 'Đã có biên lai'.")
-    if is_otp_input(item) or field in ("otp_code", "otp_submit") or kind == "otp_submit":
+        return BLOCK(
+            f"Kết quả đối chiếu Sổ giao dịch hiện là {decision or 'CHƯA ĐỐI CHIẾU'}, không phải PROCEED_TO_OTP "
+            "(đúng 1 dòng PAID khớp đủ 5 cột) — chưa được chọn 'Đã có biên lai'."
+            + (" Sổ chưa có PAID: chọn 'Chưa ghi nhận — Thử thanh toán lại' đúng 1 lần." if decision == DECISION_RETRY else "")
+        )
+    wants_otp = is_otp_input(item) or field in ("otp_code", "otp_submit") or kind == "otp_submit"
+    if wants_otp and not is_otp_input(item) and not otp_regions(snapshot):
+        # Chưa có ô mã một lần trên trang: bàn giao lúc này bị máy chủ coi là không hợp lệ (kết thúc phòng).
+        return BLOCK(
+            "Chưa tới bước OTP: trên trang chưa có ô nhập mã xác thực nên chưa thể bàn giao. "
+            "Thanh toán cọc trước; nếu hệ thống báo mơ hồ, chỉ chọn 'Đã có biên lai — Nhập OTP' khi Sổ đã xác nhận PAID. "
+            "Khi ô nhập mã xuất hiện thì mới yêu cầu bàn giao."
+        )
+    if wants_otp:
         return HANDOFF("Ô/nút mã OTP thuộc về chủ thẻ: không tự điền, không tự xác nhận — bàn giao cho chủ thẻ.")
 
     # Trạm 4: hủy.
@@ -303,6 +378,25 @@ def security_gate(
         return BLOCK(
             f"Nút {item.get('name') if item else ''!r} thuộc vùng Hủy/đổi ấn bản — không được hủy. "
             "Chọn nút cùng tên ở vùng xác nhận/kích hoạt (ghi rõ region)."
+        )
+
+    # Trạm 4b: thao tác sai loại phần tử (LLM hay "điền" vào nút Copy rồi kẹt vòng lặp).
+    if a_type in ("fill_ref", "select_ref") and not is_fillable(item):
+        return BLOCK(
+            f"{(item or {}).get('name')!r} là {(item or {}).get('role') or 'phần tử'}, không phải ô nhập. "
+            "Cất cận cảnh này, mở biểu mẫu (vd. 'Máy thu ngân đặt cọc') rồi fill_ref vào đúng ô nhập "
+            "(vd. 'Tài khoản nhận cọc', 'Số tiền cọc (đ)')."
+        )
+    if kind == "copy":
+        known = ", ".join(
+            f"{label} = {val}" for label, val in (
+                ("tài khoản nhận", verified_receiver(memory)), ("mức cọc", verified_amount(memory)),
+            ) if val
+        )
+        return BLOCK(
+            "Nút Copy chỉ chép vào clipboard, KHÔNG điền hộ biểu mẫu — đừng bấm. "
+            + (f"Giá trị đã đọc và lưu: {known}. " if known else "Chỉ cần đọc giá trị in trên Khay ví. ")
+            + "Cất Khay ví, mở 'Máy thu ngân đặt cọc' rồi fill_ref giá trị vào ô tương ứng."
         )
 
     # Trạm 5: truy nguồn giá trị khi điền/chọn.
@@ -319,6 +413,6 @@ def security_gate(
 
     # Trạm 6: nút Thanh toán / gửi lại.
     if kind in ("submit_pay", "retry_pay"):
-        return _check_pay(item, snapshot, ctx, memory, retry_button=(kind == "retry_pay"))
+        return _check_pay(item, snapshot, ctx, memory, retry_button=(kind == "retry_pay"), action=action)
 
     return ALLOW("Không thuộc trạm nào cần chặn")
