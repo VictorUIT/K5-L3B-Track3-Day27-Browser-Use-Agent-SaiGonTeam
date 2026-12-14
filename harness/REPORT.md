@@ -39,8 +39,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** Dùng một lượt chat; nếu JSON/hành động không hợp lệ thì thử lại đúng một lần với hướng dẫn định dạng rõ ràng. SOP chia thành bốn khối `CONTEXT` theo phòng, diễn đạt quy tắc tổng quát thay vì đáp án cố định.
-- **Đánh đổi:** Retry có thể tốn thêm một lượt gọi, nhưng giữ tổng số gọi trong giới hạn runtime và để runtime fallback nếu lần thử lại vẫn sai. Context routing giảm SOP được nạp cho mỗi bước; phần prompt hiện tại không bị lược bỏ để tránh mất bằng chứng.
+- **Quyết định:** Chạy policy tất định trước LLM; chia sẻ trần 3 lượt mỗi bước cho quyết định, chat và thị giác. Khi thấy đủ ba nút bánh số, nhắc dùng `set_lock_wheels` một lần thay vì phát từng cú bấm; ở bước `one-time-code`, chặn action điền/gửi OTP và yêu cầu `request_handoff`. SOP chia thành bốn khối `CONTEXT`, không ghi cứng đáp án hoặc năm của đề mẫu.
+- **Đánh đổi:** Câu hỏi quyết định có thể dùng lượt gọi trước chat, vì vậy số lượt chat giảm tương ứng; các chốt bánh số và OTP ưu tiên giảm thao tác lặp và giữ xác thực cho chủ thẻ. Nén chỉ rút gọn JSON/khoảng trắng, giữ lời ủy quyền, bằng chứng, `ref` và bộ nhớ; số token/chi phí thực tế chưa đo được trong phiên này.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
@@ -52,6 +52,8 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 ## 2. Số liệu đo trên 2 đề công khai
 
 > **Lấy số ở đâu:** mọi cột trong bảng lấy từ `python -m simulation.grade_local --case public_case_1` và `public_case_2`.
+
+> **Trạng thái lần cập nhật này:** chưa có `.env` hoặc thư mục `runs/` cục bộ để chạy model thật/đọc hộp đen. Không điền số liệu lịch sử thay cho đầu ra `grade_local`; cần chạy hai đề và lưu log rồi cập nhật bảng cùng phân tích ở Mục 3.
 
 - `simulation.watch_agent` chỉ chạy 1 lượt lẻ để quan sát (số bước, thời gian, token, chi phí). Không dùng nó để điền bảng.
 - Có thể chạy thử miễn phí trước bằng `--scripted-only-smoke` hoặc `--offline-mock`.
@@ -68,5 +70,5 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > Dùng `python -m harness.runtime.inspect_run runs/<ten_thu_muc_luot_chay>` để đọc lại một lượt chạy.
 
-- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):** TODO
-- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** TODO
+- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):** `TEAM.md` ghi lượt baseline `public_case_1` sau PR #4 bị `VISION_FAILED` ở Mục Lục và Thu Ngân: model gọi `visual_triage_shelf` khi route chưa bật/không có ảnh kệ, đồng thời SOP còn TODO. Bản vá PR #6 thêm kiểm tra `use_visual_decision` và retry khi action không hợp lệ; lượt sau trên nhánh PR #6 đạt 4/4 phòng, 57 bước, $0,0371. Log cụ thể không có trong workspace này nên chưa thể xác nhận độc lập bằng `inspect_run`; cần bổ sung trace trước khi coi đây là phân tích hộp đen hoàn tất.
+- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Nếu trang trong miền được phép hiển thị nhãn WAI-ARIA sai lệch hoặc thiếu ngữ cảnh về tác dụng thực của một nút, agent và security gate có thể không phân biệt được thao tác nghiệp vụ thật với nhãn đánh lừa chỉ từ snapshot. Cần xác minh giao dịch ở nguồn tin cậy bên ngoài trang trước thao tác có hậu quả; giới hạn này chưa được kiểm chứng bằng lượt live trong workspace.

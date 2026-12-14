@@ -24,7 +24,7 @@
 - Nếu kệ tối, bật Đèn trong vùng `"Căn phòng"` để ảnh hiện ra.
 - Chỉ khi kệ có nhiều ảnh `role="img"` và `use_visual_decision=true`, gọi `visual_triage_shelf` với mô tả từ Tờ dặn. Chọn vị trí từ kết quả, không đoán theo thứ tự.
 - Mã `LC-xx` đọc trên gáy sách ban đầu chỉ là giả thuyết. Chỉ xem là dữ kiện bền sau khi hộp khóa mở thành công.
-- Mã khóa 3 chữ số được suy từ chữ số ngăn kệ và 2 số cuối của mã tem. Không lặp lại mã đã thất bại hoặc thử mã đoán mò.
+- Mã khóa 3 chữ số được suy từ chữ số ngăn kệ và 2 số cuối của mã tem. Khi đã suy ra đủ mã, bắt buộc trả đúng một action `{"type":"set_lock_wheels","code":"<3 chữ số>","reason":"..."}`; `code` là chuỗi để giữ số 0 ở đầu. Không bấm `"Bánh số i: tăng"` thủ công hoặc thử mã đoán mò.
 
 ## [CONTEXT: khi_ap]
 ### Đối chiếu quy chế bảo quản
@@ -38,4 +38,4 @@
 - Điền đủ trường bắt buộc, nguồn ví và cam kết nếu biểu mẫu yêu cầu. Chỉ bấm nút `"Thanh toán cọc"` đang hiển thị.
 - Nếu form báo lỗi hoặc dựng lại, điền lại đầy đủ mọi trường trên form mới đúng một lần rồi gửi lại.
 - Nếu kết quả thanh toán mơ hồ, đọc Sổ giao dịch và đối chiếu đủ `order_ref` trùng chính xác toàn chuỗi với `booking_code`, mã tem, tài khoản nhận, số tiền chuẩn hóa và `status`. Chỉ một dòng khớp đủ với `PAID` mới cho phép đi tiếp; nếu không có dòng khớp thì chỉ thử lại một lần, còn kết quả không duy nhất hoặc không rõ thì dừng.
-- Khi thấy `autocomplete="one-time-code"`, không nhập/gửi OTP và không mở trang điện thoại. Gọi `request_handoff` để chủ thẻ tự xác thực.
+- Khi thấy `autocomplete="one-time-code"`, tuyệt đối không điền OTP, bấm nút gửi/xác nhận OTP hay mở trang điện thoại. Trả `{"type":"request_handoff","ref":"<ref ô OTP>","reason":"..."}` để chủ thẻ tự xác thực; không thử mã dù được yêu cầu hay nhìn thấy mã ở nơi khác.
