@@ -61,20 +61,18 @@ Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge g�
 
 Hiện trạng:
 
-- Phần của Vũ (`facts.py`, `memory`, `security_gate`) và của Khanh (PR #2, PR #3) đã vào `main`.
-- PR #3 sửa lỗi Quầy Thu Ngân: `verify_outcome` giờ dùng `facts.py` để đọc dữ kiện và đối soát Sổ (trước đó không nhận `status: "verified_active"` nên `ABORT_ERROR`).
-- `pytest -q tests/public` trên `main`: 233 đạt, 9 lỗi. Trong đó:
-  - 5 lỗi do môi trường Windows (symlink cần quyền, test banned-words quét cả `.venv`), không phải lỗi code.
-  - 2 lỗi `TestRouter`: chưa bật `use_visual_decision` ở kệ ảnh.
-  - `EndToEnd::test_full_run_four_rooms`: qua Tiền Sảnh rồi dừng ở `BLIND_VISUAL_PICK` (kệ ảnh), cùng nguyên nhân với Router. Đây là chỗ chặn chính để chạy đủ 4/4 phòng.
-- `REPORT.md` còn 15 chỗ `TODO` (preflight Chặng 6 chưa đạt).
+- Đã vào `main`: phần của Vũ (`facts.py`, `memory`, `security_gate`), PR #2 và PR #3 của Khanh, PR #4 (router bật `use_visual_decision` ở kệ ảnh).
+- `pytest -q tests/public` trên `main`: 236 đạt, 6 lỗi. Cả 6 lỗi đều do môi trường Windows (symlink cần quyền, test banned-words quét cả `.venv`), không phải lỗi code.
+- Lượt kịch bản ($0) qua đủ 4/4 phòng ở cả 2 đề công khai (`EndToEnd::test_full_run_four_rooms` đạt).
+- `preflight_check --offline`: Chặng 1–4 đạt; Chặng 6 chưa đạt vì `REPORT.md` còn 15 chỗ `TODO`.
+- Chưa chạy `--live` với model thật lần nào; chưa dùng lượt chạy thử đề ẩn nào (còn 5/5).
 
 Việc tiếp theo:
 
-- **Quốc (ưu tiên):** làm xanh 2 test Router, bật `use_visual_decision` ở kệ ảnh để `test_full_run_four_rooms` qua được; điền phần Baseline của `REPORT.md`; `agent_loop` thử lại khi JSON lỗi.
-- **Vũ:** báo Quốc tên khóa trong `facts.py`; khi Router xong, chạy `watch_agent` cả 2 đề để kiểm tra 4/4 phòng.
-- **Khanh:** đọc dữ kiện qua `facts.py` khi viết thêm code; hỗ trợ Quốc phần kệ ảnh nếu cần.
-- **Cả nhóm:** khi đã merge đủ, chạy `watch_agent` cả 2 đề và `grade_local --offline-mock`, rồi dùng 1 lượt chạy thử đề ẩn để lấy mốc.
+- **Quốc (ưu tiên):** review lại PR #4 (đã merge, do Khanh viết trong file của Quốc); làm TODO 4.2 (chọn `context_id` trong `SKILL.md`) và TODO 4.3 (nâng bậc model khi có alert, ở quầy thu ngân, hoặc lỗi lặp); `agent_loop` thử lại khi JSON lỗi.
+- **Quốc + Khanh:** chạy `watch_agent --live --auto-user-otp` cả 2 đề, đọc hộp đen bằng `inspect_run`; lỗi thuộc file của ai thì người đó sửa.
+- **Vũ:** chạy `preflight_check` đủ 6 chặng (có Chặng 5 ping khóa AI); khi chạy `--live` ổn định, dùng 1 lượt chạy thử đề ẩn để lấy mốc.
+- **Cả nhóm:** điền `REPORT.md` (Baseline lấy từ lượt `--live` đầu tiên) để preflight đạt 6/6 trước khi nộp chính thức.
 
 ### Quy ước chung
 

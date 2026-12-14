@@ -7,6 +7,8 @@ import unicodedata
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, Snapshot, StepContext
 
+SHELF_MIN_IMAGES = 3  # số ảnh tối thiểu trong cùng một vùng để coi là kệ ảnh
+
 
 _GENERIC_IMAGE_WORDS = frozenset({
     "an", "ban", "book", "cover", "edition", "image", "item", "photo", "picture",
@@ -25,11 +27,20 @@ def _is_generic_image_name(name: str) -> bool:
 
 
 def _is_visual_shelf(refs: list[dict]) -> bool:
-    images = [ref for ref in refs if ref.get("role") == "img"]
-    if len(images) < 4:
-        return False
-    generic_count = sum(_is_generic_image_name(str(ref.get("name") or "")) for ref in images)
-    return generic_count >= max(3, (len(images) * 3 + 4) // 5)
+    images_per_region: dict[str, list[dict]] = {}
+    for ref in refs:
+        if ref.get("role") != "img":
+            continue
+        region = str(ref.get("region") or "").strip()
+        if region:
+            images_per_region.setdefault(region, []).append(ref)
+
+    return any(
+        len(images) >= SHELF_MIN_IMAGES
+        and sum(_is_generic_image_name(str(ref.get("name") or "")) for ref in images)
+        >= max(3, (len(images) * 3 + 4) // 5)
+        for images in images_per_region.values()
+    )
 
 
 def _context_for(snapshot: Snapshot, refs: list[dict], visual_shelf: bool) -> str | None:
@@ -108,7 +119,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         "reasoning_effort": reasoning_effort,
         "max_output_tokens": max_output_tokens,
         "temperature": None,
-        "send_image": visual_shelf,
+        "send_image": False,
         "use_visual_decision": visual_shelf,
         "context_id": context_id,
         "subgoal": subgoal,
