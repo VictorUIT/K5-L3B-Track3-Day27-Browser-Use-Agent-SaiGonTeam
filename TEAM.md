@@ -8,7 +8,7 @@
 | Họ tên | Email @vinuni.edu.vn | Mã học viên |
 |---|---|---|
 | Đỗ Hoàng Vũ | 26ai.vudh@vinuni.edu.vn | 2A202603920 |
-| Thành viên 2 | 26ai.khanhtqt@vinuni.edu.vn | 2A202603625 |
+| Trần Quốc Tuấn Khanh | 26ai.khanhtqt@vinuni.edu.vn | 2A202603625 |
 | Thành viên 3 | | |
 
 ---
