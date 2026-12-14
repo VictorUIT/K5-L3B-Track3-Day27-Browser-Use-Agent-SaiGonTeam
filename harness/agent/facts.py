@@ -217,17 +217,25 @@ def otp_regions(snapshot: Mapping[str, Any]) -> set[str]:
 
 
 _FIELD_BY_NAME: tuple[tuple[str, str], ...] = (
-    ("artifact_stamp", r"\bma tem\b|\btem (?:an ban|luu chieu)\b"),
-    ("receiver", r"tai khoan nhan"),
-    ("amount", r"so tien|muc coc"),
-    ("wallet_source", r"nguon vi"),
-    ("return_pledge", r"cam ket"),
-    ("password", r"mat khau"),
-    ("booking", r"phieu hen|so phieu|ma phieu"),
-    ("member_id", r"thanh vien|so the|ma the|ban doc"),
-    ("package", r"bao goi"),
-    ("cabinet", r"ngan tu"),
+    ("artifact_stamp", r"\bma tem\b|\btem (?:an ban|luu chieu)\b|so dang ba|ma (?:hien|vat) (?:vat|pham)|ma luu chieu"),
+    ("receiver", r"tai khoan (?:nhan|thu huong)|thu huong|tk nhan|nguoi nhan"),
+    ("amount", r"so tien|muc coc|ky quy|tien coc|khoan coc|\((?:d|vnd)\)"),
+    ("wallet_source", r"nguon (?:vi|tien)|vi trich|trich tu vi"),
+    ("return_pledge", r"cam ket|hoan tra"),
+    ("password", r"mat khau|mat ma|ma bi mat|\bpass|ma pin"),
+    ("booking", r"phieu hen|so phieu|ma phieu|lich hen|dat cho|ma hen|dat lich|ma dat"),
+    ("member_id", r"thanh vien|so the|ma the|ban doc|hoi vien|doc gia"),
+    ("package", r"bao goi|dong goi|phuong thuc"),
+    ("cabinet", r"ngan tu|tu nhan|chon tu"),
 )
+# Ô chọn nhận diện theo DANH SÁCH LỰA CHỌN (chữ cố định trong HTML, không đổi theo giao diện/đề).
+_FIELD_BY_OPTION: tuple[tuple[str, str], ...] = (
+    ("wallet_source", r"chon nguon vi"),
+    ("package", r"chon phuong thuc"),
+    ("cabinet", r"chon ngan tu"),
+)
+# Khung/nút huỷ phiên (M2_CANCEL_CONFIRM): "Hủy", "Trả ... về kho", "Dừng phiên", "Hoàn tác".
+CANCEL_RE = r"\bhuy\b|cancel|\bve kho\b|tra (?:ve|lai) kho|dung phien|hoan tac|bo phien"
 KNOWN_FIELDS = frozenset(f for f, _ in _FIELD_BY_NAME) | {"pay", "otp_code", "otp_submit"}
 
 
@@ -243,6 +251,13 @@ def infer_field(item: Mapping[str, Any] | None, action: Mapping[str, Any] | None
     if str(item.get("input_type") or "").casefold() == "password":
         return "password"
     if item.get("role") in FORM_ROLES or str(item.get("tag") or "") in ("input", "select", "textarea"):
+        opts = [str(o) for o in item.get("options") or []]
+        if any(STAMP_RE.fullmatch(o.strip()) for o in opts):
+            return "artifact_stamp"
+        first = fold(opts[0]) if opts else ""
+        for fld, pat in _FIELD_BY_OPTION:
+            if re.search(pat, first):
+                return fld
         name = fold(item.get("name"))
         for fld, pat in _FIELD_BY_NAME:
             if re.search(pat, name):
@@ -270,7 +285,7 @@ def button_kind(item: Mapping[str, Any] | None, snapshot: Mapping[str, Any], act
         return "proceed_receipt"
     if in_otp_region or explicit == "otp_submit":
         return "otp_submit"
-    if re.search(r"\bhuy\b|cancel", region) or re.search(r"\bhuy\b|cancel", name):
+    if re.search(CANCEL_RE, region) or re.search(CANCEL_RE, name):
         return "cancel"
     if re.search(r"thanh toan lai|chua ghi nhan|gui lai|thu lai", name):
         return "retry_pay"

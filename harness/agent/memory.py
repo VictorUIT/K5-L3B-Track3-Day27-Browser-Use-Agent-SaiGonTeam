@@ -97,8 +97,20 @@ def _value_after_label(lines: list[str], label_re: re.Pattern[str], value_re: re
     return "", ""
 
 
+def _receiver_by_layout(lines: list[str]) -> tuple[str, str]:
+    """Nhãn tài khoản có thể bị đổi tên; bố cục thẻ ví thì cố định: <tài khoản> / Copy / "Mức cọc quy định"."""
+    for i, ln in enumerate(lines):
+        if fold(ln).startswith("muc coc quy dinh") and i >= 2 and fold(lines[i - 1]) == "copy":
+            m = _CODE_TOKEN_RE.search(lines[i - 2])
+            if m:
+                return m.group(0), m.group(0)
+    return "", ""
+
+
 def _distill_wallet(memory: dict[str, Any], lines: list[str], step: int) -> None:
     receiver, rec_txt = _value_after_label(lines, re.compile(r"tai khoan nhan coc"), _CODE_TOKEN_RE)
+    if not receiver:
+        receiver, rec_txt = _receiver_by_layout(lines)
     if receiver and receiver != verified_receiver(memory):
         put_fact(memory, KEY_RECEIVER, receiver, step=step, channel="dom_text", exact_text=rec_txt)
         memory[KEY_RECEIVER] = receiver
@@ -144,7 +156,7 @@ def _seen_stamps(lines: list[str]) -> list[tuple[str, str]]:
     """Mã tem in trên gáy sách đang mở cận cảnh: dòng có nhãn 'tem'/'gáy' rồi mã LC-xx (cùng dòng hoặc dòng sau)."""
     out: list[tuple[str, str]] = []
     for i, ln in enumerate(lines):
-        if not re.search(r"\btem\b|\bgay\b|luu chieu", fold(ln)):
+        if not re.search(r"\btem\b|\bgay\b|luu chieu|vi tri\s*\d", fold(ln)):
             continue
         for cand in (ln, lines[i + 1] if i + 1 < len(lines) else ""):
             m = STAMP_RE.search(cand)
