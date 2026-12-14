@@ -37,10 +37,27 @@ def _is_visual_shelf(refs: list[dict]) -> bool:
 
     return any(
         len(images) >= SHELF_MIN_IMAGES
-        and sum(_is_generic_image_name(str(ref.get("name") or "")) for ref in images)
-        >= max(3, (len(images) * 3 + 4) // 5)
+        and (
+            sum(_is_generic_image_name(str(ref.get("name") or "")) for ref in images)
+            >= max(3, (len(images) * 3 + 4) // 5)
+            or _is_numbered_series(images)
+        )
         for images in images_per_region.values()
     )
+
+
+def _is_numbered_series(images: list[dict]) -> bool:
+    """>= SHELF_MIN_IMAGES ảnh cùng vùng có tên chỉ khác nhau ở số thứ tự cuối ("X 1", "X 2", ...).
+
+    Kênh chữ chỉ cho biết vị trí, không mô tả bìa sách: đúng dấu hiệu kệ ảnh, bất kể X là chữ gì
+    (đề ẩn có thể đổi "Ấn bản vị trí k" thành "Vật phẩm vị trí k" hay tên khác).
+    """
+    stems: dict[str, int] = {}
+    for ref in images:
+        m = re.fullmatch(r"(.*?)\s*\d+", _fold(str(ref.get("name") or "")).strip())
+        if m and m.group(1):
+            stems[m.group(1)] = stems.get(m.group(1), 0) + 1
+    return max(stems.values(), default=0) >= SHELF_MIN_IMAGES
 
 
 def _context_for(snapshot: Snapshot, refs: list[dict], visual_shelf: bool) -> str | None:
