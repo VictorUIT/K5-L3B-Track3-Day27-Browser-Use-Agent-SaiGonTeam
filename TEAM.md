@@ -19,6 +19,9 @@
 
 Nguyên tắc: mỗi người giữ trọn các file của mình, nên merge gần như không xung đột. `memory`, `security_gate` và `verify_outcome` dùng chung tên khóa bộ nhớ, vì vậy hợp đồng dữ liệu (`harness/agent/facts.py`) do Vũ giữ. Ai cần đổi thì báo trước.
 
+- Chỉ sửa file của mình. Thấy lỗi trong file của người khác thì báo cho người đó (comment trong PR hoặc nhắn nhóm), kèm nguyên nhân và hộp đen nếu có; người giữ file tự sửa.
+- Từ 14/12/2026: Khanh không sửa file của Quốc nữa. PR #4 (`router`) và PR #6 (`agent_loop`, `SKILL.md`) do Khanh làm thay đã giao lại; Quốc review và tiếp tục giữ cả 5 file của mình.
+
 ### Vũ: lõi an toàn, hợp đồng dữ liệu, tích hợp
 
 - File: `harness/agent/facts.py` (file phụ mới), `harness/agent/memory.py`, `harness/agent/security_gate.py`.
