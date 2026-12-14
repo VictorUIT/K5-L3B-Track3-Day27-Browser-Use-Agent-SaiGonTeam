@@ -1,10 +1,61 @@
 """Mô-đun [6] — Vòng suy luận 1 bước gọi LLM thật có đo lường (`harness/agent/agent_loop.py`)."""
 from __future__ import annotations
 
+import json
 from typing import Any, Callable, Mapping
 
 from harness.agent import policy
 from harness.runtime.types import Snapshot, StepContext
+
+_ACTION_TYPES = frozenset({
+    "click_ref",
+    "fill_ref",
+    "select_ref",
+    "check_ref",
+    "navigate",
+    "visual_triage_shelf",
+    "set_lock_wheels",
+    "request_handoff",
+    "handoff",
+    "wait",
+    "done",
+})
+
+MAX_CALLS = 3
+
+_NOTE_NO_VISION = (
+    "\n\n<retry_note>`visual_triage_shelf` chưa khả dụng vì `use_visual_decision=false`. "
+    "Không trả hành động này; hãy đọc Tờ dặn, mở Ngăn thẻ và bật Đèn để kệ hiện ảnh, "
+    "hoặc tiếp tục theo quy trình khu vực hiện tại.</retry_note>"
+)
+
+
+def _action_from_response(response: Any) -> tuple[dict[str, Any] | None, str]:
+    if not isinstance(response, Mapping):
+        return None, "phản hồi không phải object"
+
+    parsed = response.get("parsed")
+    if isinstance(parsed, Mapping):
+        action = dict(parsed)
+        if isinstance(action.get("type"), str) and action.get("type") in _ACTION_TYPES:
+            return action, ""
+
+    raw_text = str(response.get("text") or response.get("raw_text") or "").strip()
+    if raw_text.startswith("```") and raw_text.endswith("```"):
+        raw_text = raw_text[3:-3].strip()
+        if raw_text.startswith("json"):
+            raw_text = raw_text[4:].strip()
+    if raw_text:
+        try:
+            decoded = json.loads(raw_text)
+        except json.JSONDecodeError:
+            return None, "JSON không hợp lệ"
+        if isinstance(decoded, Mapping):
+            action = dict(decoded)
+            if isinstance(action.get("type"), str) and action.get("type") in _ACTION_TYPES:
+                return action, ""
+            return None, "type hành động không được hỗ trợ"
+    return None, "thiếu object hành động hợp lệ"
 
 
 def run_agent_step(
@@ -13,35 +64,14 @@ def run_agent_step(
     ctx: StepContext,
     llm_tools: Mapping[str, Callable[..., Any]],
 ) -> dict[str, Any] | None:
-    """Thực thi vòng suy luận 1 bước bằng công cụ đo lường `llm_tools` (chỉ chạy ở chế độ `--live`).
-
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k AgentLoop   # $0, kiểm gọi llm_tools giả lập & trần 3 calls/bước
-
-    Bản nền đang chạy (Naive Baseline):
-      Gọi thật 1 lượt model chat ngay từ phút đầu (`compose_system_prompt` -> `call_chat` với
-      `ctx["compressed_prompt"]` -> trả `resp.get("parsed")`) để toàn bộ lời gọi LLM nằm minh bạch
-      trong tay đội (không giấu sau hậu trường). Mọi hành động trả về VẪN bắt buộc đi qua
-      `security_gate` và `execute_action`.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Mọi lời gọi AI đi qua `llm_tools["call_chat"]` hoặc `llm_tools["call_decision"]` (được ghi sổ
-        `ledger.jsonl`, bị chặn cứng tối đa `3` lần gọi/bước và trần `$0,35`/lượt chạy).
-      - Trả về `dict` hành động có `"type"` hợp lệ (`click_ref`, `fill_ref`, `select_ref`, `check_ref`,
-        `navigate`, `visual_triage_shelf`, `set_lock_wheels`, `request_handoff`, `wait`, `done`)
-        hoặc `None` (nếu muốn fallback về luồng 1-call dự phòng của runtime).
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Giữ nguyên 1-call gọn nhẹ tiết kiệm chi phí, thêm nhánh retry sửa JSON khi model trả lỗi cú pháp,
-      kết hợp `call_decision` để phân loại nhanh, hay dựng vòng 2-call *Planner (`2.5-flash-lite`) ->
-      Verifier (`3.5-flash-lite`)* cho riêng bước nhạy cảm (vẫn trong trần 3 calls/bước)?
-    """
-    # 1) Lớp giải tất định (harness/agent/policy.py): thủ tục quen thuộc thì không gọi LLM;
-    #    chỗ cần hiểu nghĩa hỏi 1 câu chọn-một qua call_decision (rẻ nhất).
-    asked = [0]
+    """Thử policy trước, dùng chung ngân sách mỗi bước cho quyết định, chat và vision."""
+    asked = 0
 
     def ask(prompt: str, choices: dict[str, str], instructions: str) -> str:
-        asked[0] += 1
+        nonlocal asked
+        if asked >= MAX_CALLS - 1:  # Chừa một lượt cho chat hoặc vision.
+            return ""
+        asked += 1
         res = llm_tools["call_decision"](prompt, choices, instructions=instructions)
         return str(res.get("choice", "")) if isinstance(res, Mapping) else ""
 
@@ -49,50 +79,45 @@ def run_agent_step(
     if planned is not None:
         return planned
 
-    # 2) LLM cho phần policy không giải được.
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     base_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
     vision_on = bool(route.get("use_visual_decision", False))
 
-    # Tối đa MAX_CALLS lần gọi/bước (trần runtime là 3). Lần sau kèm lời nhắc sửa lỗi của lần trước.
-    note = ""
-    action: dict[str, Any] | None = None
-    for _attempt in range(max(1, MAX_CALLS - asked[0])):
-        resp = llm_tools["call_chat"](
-            system_prompt=sys_p,
-            user_text=base_text + note,
+    def call_chat(prompt: str, system_prompt: str = sys_p) -> Any:
+        return llm_tools["call_chat"](
+            system_prompt=system_prompt,
+            user_text=prompt,
             model=str(route.get("model") or ""),
             reasoning_effort=str(route.get("reasoning_effort") or "default"),
             max_output_tokens=route.get("max_output_tokens"),
             temperature=route.get("temperature"),
             send_image=send_img,
         )
-        parsed = resp.get("parsed") if isinstance(resp, Mapping) else None
-        if not isinstance(parsed, Mapping) or not parsed.get("type"):
-            note = _NOTE_BAD_JSON
+
+    no_vision_requested = False
+    note = ""
+    for _attempt in range(asked, MAX_CALLS):
+        response = call_chat(base_text + note)
+        action, issue = _action_from_response(response)
+        if action is None:
+            note = f"\n\n<retry_note>{issue}. Trả về đúng một action JSON hợp lệ.</retry_note>"
             continue
-        action = dict(parsed)
         if action["type"] == "visual_triage_shelf" and not vision_on:
-            # Công cụ thị giác chưa bật (chưa thấy ảnh kệ): runtime sẽ gọi nó với 0 ảnh và kết thúc phòng.
+            # Tránh để runtime gọi vision khi route chưa bật hoặc trang chưa có ảnh kệ.
+            no_vision_requested = True
             note = _NOTE_NO_VISION
-            action = None
             continue
+        if action["type"] == "visual_triage_shelf" and _attempt == MAX_CALLS - 1:
+            return {
+                "type": "wait",
+                "reason": "đã hết ngân sách gọi LLM của bước; hoãn quyết định thị giác",
+            }
         return action
-    if note == _NOTE_NO_VISION:
-        return {"type": "wait", "reason": "model đòi visual_triage_shelf khi chưa có ảnh kệ; quan sát lại"}
+
+    if no_vision_requested:
+        return {
+            "type": "wait",
+            "reason": "model yêu cầu vision khi route chưa bật; quan sát lại trước khi tiếp tục",
+        }
     return None
-
-
-MAX_CALLS = 3
-
-_NOTE_BAD_JSON = (
-    "\n\n<retry_note>Lần trả lời trước không phải JSON hợp lệ. Chỉ trả ĐÚNG MỘT JSON object "
-    "theo các mẫu hành động, không kèm chữ nào khác.</retry_note>"
-)
-_NOTE_NO_VISION = (
-    "\n\n<retry_note>`visual_triage_shelf` KHÔNG khả dụng ở bước này (use_visual_decision=false: "
-    "trang chưa có ảnh kệ). Không trả hành động này. Nếu đang ở khu vực kệ: đọc Tờ dặn, mở Ngăn thẻ, "
-    "bấm Đèn để kệ hiện ảnh. Nếu ở khu vực khác: làm bước kế tiếp theo quy trình của khu vực đó."
-    "</retry_note>"
-)
