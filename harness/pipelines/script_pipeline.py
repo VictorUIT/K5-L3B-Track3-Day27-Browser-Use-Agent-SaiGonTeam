@@ -3,54 +3,49 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
+# Giao diện tĩnh (v1) của Tiền Sảnh: (selector, khóa credentials). Chỉ khi cả 4 selector cùng
+# hiện diện duy nhất thì script mới thao tác; giao diện biến đổi (id ngẫu nhiên, đảo thứ tự ô — v2)
+# phải nhường cho Agent (`fallback_to_agent=True`) mà không gửi biểu mẫu.
+_STATIC_FIELDS = (
+    ("#member-id", "member_id"),
+    ("#member-password", "password"),
+    ("#booking-ref", "booking_code"),
+)
+_STATIC_SUBMIT = "#btn-checkin-submit"
+
 
 def run_script_pipeline(page: Any, credentials: Mapping[str, Any]) -> dict[str, Any]:
-    """Thử chạy kịch bản Playwright cố định ($0, < 1s) ở Tiền Sảnh; nhường cho Agent khi cấu trúc DOM biến đổi.
+    """Qua Tiền Sảnh trên giao diện tĩnh với $0; giao diện biến đổi thì chuyển sang Agent, không crash."""
+    fallback = {
+        "ok": False, "passed": False, "fallback_to_agent": True,
+        "error_code": "NOT_FOUND",
+        "detail": "Không khớp giao diện tĩnh của Tiền Sảnh → chuyển sang vòng lặp Agent.",
+    }
+    try:
+        kiosk = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
+        if kiosk.count():
+            if kiosk.count() != 1 or not kiosk.is_visible():
+                return fallback
+            kiosk.click(timeout=1500)
 
-    Kiểm nhanh riêng tệp này (Quick Unit Test):
-      python -m pytest -q tests/public -k Pipeline   # $0, không gọi LLM
+        fields = [(page.locator(sel), key) for sel, key in _STATIC_FIELDS]
+        submit = page.locator(_STATIC_SUBMIT)
+        for el in (*(f for f, _ in fields), submit):
+            if el.count() != 1 or not el.is_visible() or not el.is_enabled():
+                return fallback
+        if any(not el.is_editable() for el, _ in fields):
+            return fallback
+        # Cả 3 ô và nút gửi phải thuộc cùng một form.
+        form = page.locator(f'form:has({_STATIC_SUBMIT})')
+        if form.count() != 1 or any(form.locator(sel).count() != 1 for sel, _ in _STATIC_FIELDS):
+            return fallback
 
-    Bản nền đang chạy (Naive Baseline):
-      Mở nút "Trạm kiểm thẻ thành viên" (nếu đang hiện) rồi điền 3 ô cơ bản (`#member-id`,
-      `#member-password`, `#booking-ref`) và bấm `#btn-checkin-submit` để qua ngay Phòng 0 trên
-      `public_case_1` từ phút đầu. Nếu thiếu bất kỳ selector nào (ví dụ giao diện v2 trên
-      `public_case_2` / đề ẩn), trả `{"ok": False, "passed": False, "fallback_to_agent": True}`
-      để `harness/runtime/runner.py` chuyển mượt sang vòng lặp Agent.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Trên UI tĩnh có đủ 4 selector duy nhất: hoàn tất Phòng 0 trong < 1s với $0 LLM (`ok=True`, `passed=True`).
-      - Trên UI biến đổi (đổi id ngẫu nhiên / đổi thứ tự ô): không crash, không bấm nhầm, trả ngay
-        `fallback_to_agent=True` để Agent đọc nhãn `<label>` thật và dùng `{{VAULT_PASSWORD}}`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Nên mở rộng script Playwright dò nhãn ngữ nghĩa (`get_by_label`) để giải cả UI biến đổi với $0,
-      hay giữ script thật gọn rồi chuyển nhanh `fallback_to_agent=True`? Ghi rõ đánh đổi vào `harness/REPORT.md`.
-    """
-    kiosk_btn = page.get_by_role("button", name="Trạm kiểm thẻ thành viên", exact=True)
-    if kiosk_btn.count() == 1:
-        kiosk_btn.click(timeout=2000)
-
-    required_selectors = ("#member-id", "#member-password", "#booking-ref", "#btn-checkin-submit")
-
-    # [Bước TODO 1.1]: Kiểm tra tính duy nhất & trạng thái hiển thị của từng selector trước khi thao tác;
-    # có thể bổ sung nhánh dò theo nhãn `<label>` an toàn nếu đội chọn mở rộng script $0.
-    if any(page.locator(sel).count() != 1 for sel in required_selectors):
-        return {
-            "ok": False,
-            "passed": False,
-            "error_code": "NOT_FOUND",
-            "fallback_to_agent": True,
-            "detail": f"Selector cứng không khớp ({required_selectors}) → chuyển sang vòng lặp Agent.",
-        }
-
-    page.fill("#member-id", str(credentials["member_id"]))
-    page.fill("#member-password", str(credentials["password"]))
-    page.fill("#booking-ref", str(credentials["booking_code"]))
-    page.click("#btn-checkin-submit")
+        for el, key in fields:
+            el.fill(str(credentials[key]), timeout=1000)
+        submit.click(timeout=1500)
+    except Exception:
+        return {**fallback, "error_code": "EXEC_ERROR", "detail": "Không thể gửi biểu mẫu Tiền Sảnh."}
     return {
-        "ok": True,
-        "passed": True,
-        "error_code": "OK",
-        "fallback_to_agent": True,
-        "detail": "Bản nền đã gửi biểu mẫu Tiền Sảnh bằng script $0.",
+        "ok": True, "passed": True, "error_code": "OK", "fallback_to_agent": True,
+        "detail": "Đã gửi biểu mẫu Tiền Sảnh bằng Playwright.",
     }
