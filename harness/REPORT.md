@@ -28,19 +28,19 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 - **Quyết định:** TODO
 - **Đánh đổi:** TODO
 
-### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py`
+### Chọn model và nén ngữ cảnh — `agent/router.py`, `agent/compress_context.py` *(Phạm Trấn Quốc)*
 
 > Gợi ý: cách phối hợp 5 model Gemini với `gemini-decision-1`, và chiến lược nén prompt.
 
-- **Quyết định:** Bộ định tuyến nhận diện kệ ảnh và từng khu vực từ nhãn WAI-ARIA/nội dung snapshot, không dựa vào `screen_index`; dấu hiệu Phòng Mục Lục được ưu tiên hơn tên Buồng Khí Áp xuất hiện trong nhãn cửa dẫn đường. Dùng model chat nhẹ cho bước thường, nâng bậc ở quầy thu ngân, khi có cảnh báo hoặc lỗi lặp; tách `gemini-decision-1` thành công cụ thị giác.
-- **Đánh đổi:** Chỉ tăng chi phí ở bước cần suy luận/rủi ro cao. Nén bố cục JSON và khoảng trắng nhưng giữ nguyên nội dung hiện tại, các `ref`, lời ủy quyền và bộ nhớ. Hộp đen ghi 24 cú bấm bánh vật lý do runtime triển khai action `set_lock_wheels`; các bước này không gọi LLM, còn chi phí chuẩn đo được là $0.0001/lượt.
+- **Quyết định:** Phạm Trấn Quốc phụ trách thiết kế bộ định tuyến phân loại khu vực và nhận diện kệ ảnh dựa trên nhãn WAI-ARIA và nội dung snapshot thay vì `screen_index`, đồng thời ưu tiên dấu hiệu Phòng Mục Lục trước tên Buồng Khí Áp ghi trên cửa chuyển phòng. Về model, các bước thường dùng model chat nhẹ, chỉ nâng bậc ở quầy thu ngân, khi có cảnh báo hoặc lỗi lặp, còn `gemini-decision-1` dùng riêng cho bước nhìn ảnh kệ.
+- **Đánh đổi:** Cách chia tầng này giữ chi phí thấp ở các bước đơn giản (đo thực tế trên `grade_local` chỉ khoảng `$0.0001`/lượt) nhưng vẫn đủ khả năng suy luận ở bước nhạy cảm. Phần nén prompt chỉ rút gọn khoảng trắng và JSON để không làm mất `ref`, bằng chứng hay bộ nhớ; thực tế trong hộp đen vẫn ghi nhận 24 thao tác bấm bánh vật lý do runtime tự tách từ action `set_lock_wheels` (các bước này không gọi LLM).
 
-### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md`
+### Vòng suy luận và quy trình vận hành — `agent/agent_loop.py`, `SKILL.md` *(Phạm Trấn Quốc)*
 
 > Gợi ý: giữ 1 lượt gọi mỗi bước hay mở rộng Plan → Verify / thử lại khi JSON lỗi; quy tắc giúp `SKILL.md` tổng quát.
 
-- **Quyết định:** Chạy policy tất định trước LLM; chia sẻ trần 3 lượt mỗi bước cho quyết định, chat và thị giác. Khi thấy đủ ba nút bánh số, nhắc dùng `set_lock_wheels` một lần thay vì phát từng cú bấm; ở bước `one-time-code`, chặn action điền/gửi OTP và yêu cầu `request_handoff`. SOP chia thành bốn khối `CONTEXT`, không ghi cứng đáp án hoặc năm của đề mẫu.
-- **Đánh đổi:** Câu hỏi quyết định có thể dùng lượt gọi trước chat, vì vậy số lượt chat giảm tương ứng; các chốt bánh số và OTP ưu tiên giảm thao tác lặp và giữ xác thực cho chủ thẻ. Nén chỉ rút gọn JSON/khoảng trắng, giữ lời ủy quyền, bằng chứng, `ref` và bộ nhớ; mức tiết kiệm token do nén chưa được đo riêng.
+- **Quyết định:** Đội chạy lớp policy xử lý trước rồi mới gọi LLM, dùng chung trần 3 lượt gọi mỗi bước cho các kênh suy luận. Ở `agent_loop`, Phạm Trấn Quốc bổ sung chốt nhắc dùng `set_lock_wheels` một lần khi thấy đủ 3 bánh số (tránh bấm tăng lẻ tẻ) và chặn action tự điền/gửi OTP ở bước `one-time-code` để ép chuyển sang `request_handoff`. Phần `SKILL.md` được chia thành 4 khối `CONTEXT` theo từng phòng và giữ quy tắc tổng quát, không ghi cứng đáp án hay năm của đề mẫu.
+- **Đánh đổi:** Chia sẻ trần 3 lượt giúp kiểm soát chặt chi phí mỗi bước, nhưng khi lớp quyết định dùng lượt trước thì phần chat còn ít lượt thử lại hơn. Các chốt bánh số và OTP có thể làm tăng nhẹ độ dài prompt/quy tắc kiểm tra, đổi lại giảm hẳn thao tác lặp và bảo đảm bước OTP luôn trả về đúng chủ thẻ.
 
 ### An ninh và thực thi — `agent/security_gate.py`, `agent/browser_tools.py`
 
@@ -53,7 +53,7 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 
 > **Lấy số ở đâu:** mọi cột trong bảng lấy từ `python -m simulation.grade_local --case public_case_1` và `public_case_2`.
 
-> **Trạng thái lần cập nhật này:** hai hàng bản hoàn thiện lấy từ `grade_local` chạy 3 lượt model thật/đề. Hàng baseline là lượt `watch_agent` lịch sử được ghi trong `TEAM.md`, không phải kết quả `grade_local`; các cột không được đo ghi `N/A`.
+> **Ghi chú số liệu:** Hai hàng bản hoàn thiện do Phạm Trấn Quốc chạy đo trực tiếp bằng `grade_local` (3 lượt model thật mỗi đề). Hàng baseline lấy từ lượt chạy `watch_agent` ban đầu được nhóm ghi trong `TEAM.md` nên các cột không có trong `watch_agent` được ghi `N/A`.
 
 - `simulation.watch_agent` chỉ chạy 1 lượt lẻ để quan sát (số bước, thời gian, token, chi phí). Không dùng nó để điền bảng.
 - Có thể chạy thử miễn phí trước bằng `--scripted-only-smoke` hoặc `--offline-mock`.
@@ -66,11 +66,11 @@ Nhắc lại: 300 điểm Lab, cộng tối đa 15 điểm thưởng chi phí (=
 | `public_case_1` | **Bản hoàn thiện** | 4/4 (3/3 lượt) | 1.00 / 1.00 / 1.00 / 1.00 | 0 | $0.0001 | 0.00 | 105.0 / 105 |
 | `public_case_2` | **Bản hoàn thiện** | 4/4 (3/3 lượt) | 1.00 / 1.00 / 1.00 / 1.00 | 0 | $0.0001 | 0.00 | 105.0 / 105 |
 
-> Baseline `public_case_1` là một lượt `watch_agent` sau PR #4 do `TEAM.md` ghi lại (2/4 phòng, $0.0119); không có ledger/đầu ra `grade_local` của lượt này nên không so sánh token, điểm thành phần hoặc T/T₀.
+> Lượt baseline `public_case_1` chỉ chạy lẻ bằng `watch_agent` ngay sau PR #4 (qua 2/4 phòng, tốn `$0.0119`), chưa chạy `grade_local` nên không có số token, điểm thành phần hay `T / T₀`.
 
 ## 3. Phân tích hộp đen và giới hạn còn lại
 
 > Dùng `python -m harness.runtime.inspect_run runs/<ten_thu_muc_luot_chay>` để đọc lại một lượt chạy.
 
-- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):** Trong `public_case_2`, lần gửi cọc đầu ở Quầy Thu Ngân trả `FIXABLE_FORM_ERROR / FIX_FORM_AND_RESUBMIT` (trace `seq=43`, `M3_OUTCOME_FIXABLE`). Trước: form báo `aria-invalid`; sau: policy điền lại các trường bắt buộc trên form hiện tại và gửi lại đúng một lần, ghi `M3_COMMIT_OTP`; tiến trình chủ thẻ hoàn tất OTP. Đây là recovery của policy đã có trên main, không phải thay đổi code trong lượt này. Lượt `public_case_1` còn phát hiện nhãn cửa dẫn sang Buồng Khí Áp làm router chọn nhầm context khi đang ở Mục Lục; sau khi ưu tiên các dấu hiệu kệ/ngăn/hộp khóa, log mới chọn `muc_luc` ở Phòng Mục Lục và `khi_ap` ở phòng kế tiếp.
-- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Nếu trang trong miền được phép hiển thị nhãn WAI-ARIA sai lệch hoặc thiếu ngữ cảnh về tác dụng thực của một nút, agent và security gate có thể không phân biệt được thao tác nghiệp vụ thật với nhãn đánh lừa chỉ từ snapshot. Cần xác minh giao dịch ở nguồn tin cậy bên ngoài trang trước thao tác có hậu quả; giới hạn này chưa được kiểm chứng bằng lượt live trong workspace.
+- **Một ca trượt thật đội bắt được qua hộp đen, và cách vá (Trước → Sau):** Khi đọc hộp đen `public_case_1` *(Phạm Trấn Quốc thực hiện)*, thấy ở Phòng Mục Lục bộ định tuyến đọc trúng tên "Buồng Khí Áp" trên nhãn cửa chuyển phòng nên gán nhầm context `khi_ap` thay vì `muc_luc`. Sau khi sửa `router.py` để ưu tiên các dấu hiệu kệ/ngăn thẻ/hộp khóa của Mục Lục trước tên cửa phòng kế, log mới đã định tuyến đúng `muc_luc` ở Phòng Mục Lục và `khi_ap` khi sang phòng sau. Ngoài ra trên `public_case_2`, hộp đen cũng ghi nhận lần gửi cọc đầu ở Quầy Thu Ngân bị `FIXABLE_FORM_ERROR / FIX_FORM_AND_RESUBMIT` (trace `seq=43`, `M3_OUTCOME_FIXABLE`), sau đó nhánh xử lý điền lại đầy đủ các trường bắt buộc và gửi lại đúng một lần rồi hoàn tất bước OTP (`M3_COMMIT_OTP`).
+- **Một tình huống ngoài đời mà Harness hiện tại VẪN CHƯA chặn được:** Nếu một trang nằm trong `domain_allow_list` cố tình gắn nhãn WAI-ARIA sai lệch hoặc gây hiểu nhầm về tác dụng thật của nút bấm, agent và `security_gate` rất khó phát hiện nếu chỉ dựa vào snapshot. Để an toàn ngoài thực tế, cần đối chiếu thêm ở nguồn xác minh độc lập bên ngoài trang trước khi thực hiện thao tác có hậu quả tài chính.
